@@ -1,0 +1,461 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import {
+  AppRoute,
+  BankingConfig,
+  CartItem,
+  Department,
+  LegalPage,
+  OrderProof,
+  OrderRecord,
+  OrderStatus,
+  Product,
+  PublicStoreConfig,
+} from './types/domain';
+import {
+  DEFAULT_BANKING_CONFIG,
+  DEFAULT_DEPARTMENTS,
+  DEFAULT_LEGAL_PAGES,
+  DEFAULT_PRODUCTS,
+  DEFAULT_PUBLIC_CONFIG,
+} from './data/seedData';
+import { BOOTSTRAPPED_ADMIN_EMAIL, auth, db } from './services/firebase';
+import { loadPublicStorefront } from './services/storeRepository';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Header } from './components/Header';
+import { Footer } from './components/Footer';
+import { HomePage } from './components/HomePage';
+import { ShopPage } from './components/ShopPage';
+import { ProductDetailPage } from './components/ProductDetailPage';
+import { CartDrawer } from './components/CartDrawer';
+import { CheckoutPage } from './components/CheckoutPage';
+import { OrderConfirmationPage } from './components/OrderConfirmationPage';
+import { TrackOrderPage } from './components/TrackOrderPage';
+import { LegalPageView } from './components/LegalPageView';
+import { AdminDashboard } from './components/admin/AdminDashboard';
+
+const CART_STORAGE_KEY = 'xl_media_basket_v1';
+
+function parseHashRoute(): AppRoute {
+  const raw = window.location.hash.replace(/^#/, '') || '/';
+  const [pathPart, queryPart] = raw.split('?');
+  const segments = pathPart.split('/').filter(Boolean);
+  const params = new URLSearchParams(queryPart || '');
+
+  if (segments.length === 0) return { page: 'home' };
+  if (segments[0] === 'shop') {
+    return {
+      page: 'shop',
+      departmentSlug: segments[1],
+      filter: params.get('filter') || undefined,
+      search: params.get('q') || undefined,
+    };
+  }
+  if (segments[0] === 'product' && segments[1]) {
+    return { page: 'product', slug: decodeURIComponent(segments[1]) };
+  }
+  if (segments[0] === 'checkout') return { page: 'checkout' };
+  if (segments[0] === 'order' && segments[1]) {
+    return { page: 'order-confirmation', orderNumber: decodeURIComponent(segments[1]) };
+  }
+  if (segments[0] === 'track') {
+    return { page: 'track', orderNumber: params.get('order') || undefined };
+  }
+  if (segments[0] === 'policy' && segments[1]) {
+    return { page: 'legal', pageId: decodeURIComponent(segments[1]) };
+  }
+  if (segments[0] === 'admin') {
+    return { page: 'admin', tab: segments[1] };
+  }
+  return { page: 'home' };
+}
+
+function routeToHash(route: AppRoute): string {
+  switch (route.page) {
+    case 'home':
+      return '#/';
+    case 'shop': {
+      const base = route.departmentSlug ? `#/shop/${encodeURIComponent(route.departmentSlug)}` : '#/shop';
+      const qs = new URLSearchParams();
+      if (route.filter) qs.set('filter', route.filter);
+      if (route.search) qs.set('q', route.search);
+      const str = qs.toString();
+      return str ? `${base}?${str}` : base;
+    }
+    case 'product':
+      return `#/product/${encodeURIComponent(route.slug)}`;
+    case 'checkout':
+      return '#/checkout';
+    case 'order-confirmation':
+      return `#/order/${encodeURIComponent(route.orderNumber)}`;
+    case 'track':
+      return route.orderNumber ? `#/track?order=${encodeURIComponent(route.orderNumber)}` : '#/track';
+    case 'legal':
+      return `#/policy/${encodeURIComponent(route.pageId)}`;
+    case 'admin':
+      return route.tab ? `#/admin/${encodeURIComponent(route.tab)}` : '#/admin';
+  }
+}
+
+export default function App() {
+  const [route, setRoute] = useState<AppRoute>(() => parseHashRoute());
+  const [departments, setDepartments] = useState<Department[]>(DEFAULT_DEPARTMENTS);
+  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
+  const [publicConfig, setPublicConfig] = useState<PublicStoreConfig>(DEFAULT_PUBLIC_CONFIG);
+  const [bankingConfig, setBankingConfig] = useState<BankingConfig>(DEFAULT_BANKING_CONFIG);
+  const [legalPages, setLegalPages] = useState<LegalPage[]>(DEFAULT_LEGAL_PAGES);
+
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = window.localStorage.getItem(CART_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed as CartItem[];
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return [];
+  });
+  const [cartOpen, setCartOpen] = useState(false);
+
+  // Recent order confirmation kept strictly in React memory for the current session
+  const [recentOrder, setRecentOrder] = useState<{
+    order: OrderRecord;
+    banking: BankingConfig;
+  } | null>(null);
+
+  // Auth states (Admin Bearer token kept strictly in React memory — NEVER localStorage!)
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [firebaseIsAdmin, setFirebaseIsAdmin] = useState(false);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminActor, setAdminActor] = useState<string | null>(null);
+
+  const refreshPublicStore = useCallback(async () => {
+    const data = await loadPublicStorefront();
+    setDepartments(data.departments);
+    setProducts(data.products);
+    setPublicConfig(data.publicConfig);
+    setBankingConfig(data.bankingConfig);
+    setLegalPages(data.legalPages);
+  }, []);
+
+  useEffect(() => {
+    void refreshPublicStore();
+  }, [refreshPublicStore]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // Ignore storage quota error
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setRoute(parseHashRoute());
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user || !user.emailVerified) {
+        setFirebaseIsAdmin(false);
+        return;
+      }
+      if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+        setFirebaseIsAdmin(true);
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(db, 'admins', user.uid));
+        setFirebaseIsAdmin(snap.exists());
+      } catch {
+        setFirebaseIsAdmin(false);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // SEO-friendly dynamic document title
+  useEffect(() => {
+    const base = `${publicConfig.storeName} Store`;
+    if (route.page === 'product') {
+      const prod = products.find((p) => p.slug === route.slug);
+      document.title = prod ? `${prod.name} — ${base}` : base;
+    } else if (route.page === 'shop') {
+      const dept = departments.find((d) => d.slug === route.departmentSlug);
+      document.title = dept ? `${dept.name} — ${base}` : `Collections — ${base}`;
+    } else if (route.page === 'checkout') {
+      document.title = `Guest Checkout — ${base}`;
+    } else if (route.page === 'track') {
+      document.title = `Track Your Order — ${base}`;
+    } else if (route.page === 'admin') {
+      document.title = `Administrator — ${base}`;
+    } else if (route.page === 'legal') {
+      const lp = legalPages.find((p) => p.id === route.pageId);
+      document.title = lp ? `${lp.title} — ${base}` : base;
+    } else {
+      document.title = `${base} — Personalised Gifts & Curated Linen`;
+    }
+  }, [route, products, departments, legalPages, publicConfig.storeName]);
+
+  const navigate = useCallback((next: AppRoute) => {
+    const hash = routeToHash(next);
+    if (window.location.hash !== hash) {
+      window.location.hash = hash;
+    } else {
+      setRoute(next);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  const handleAddToCart = (item: CartItem) => {
+    setCart((prev) => {
+      // Merge only if identical product, colour, size, and personalisation payload
+      const sig = JSON.stringify({
+        p: item.productId,
+        c: item.selectedColour ?? '',
+        s: item.selectedSize ?? '',
+        k: item.personalisation,
+      });
+      const existingIdx = prev.findIndex(
+        (ci) =>
+          JSON.stringify({
+            p: ci.productId,
+            c: ci.selectedColour ?? '',
+            s: ci.selectedSize ?? '',
+            k: ci.personalisation,
+          }) === sig,
+      );
+      if (existingIdx >= 0) {
+        const next = [...prev];
+        next[existingIdx] = {
+          ...next[existingIdx],
+          quantity: Math.min(200, next[existingIdx].quantity + item.quantity),
+        };
+        return next;
+      }
+      return [...prev, item];
+    });
+    setCartOpen(true);
+  };
+
+  const handleUpdateQty = (cartItemId: string, quantity: number) => {
+    if (quantity <= 0) {
+      setCart((prev) => prev.filter((c) => c.cartItemId !== cartItemId));
+      return;
+    }
+    setCart((prev) =>
+      prev.map((c) =>
+        c.cartItemId === cartItemId ? { ...c, quantity: Math.min(200, quantity) } : c,
+      ),
+    );
+  };
+
+  const handleUpdatePersonalisation = (
+    cartItemId: string,
+    personalisation: Record<string, string>,
+  ) => {
+    setCart((prev) =>
+      prev.map((c) => (c.cartItemId === cartItemId ? { ...c, personalisation } : c)),
+    );
+  };
+
+  const handleRemoveItem = (cartItemId: string) => {
+    setCart((prev) => prev.filter((c) => c.cartItemId !== cartItemId));
+  };
+
+  const handleOrderCreated = (order: OrderRecord, banking: BankingConfig) => {
+    setRecentOrder({ order, banking });
+    setCart([]);
+    navigate({ page: 'order-confirmation', orderNumber: order.orderNumber });
+  };
+
+  const handleProofStatusUpdate = (status: OrderStatus, proof?: OrderProof) => {
+    setRecentOrder((prev) =>
+      prev
+        ? {
+            ...prev,
+            order: {
+              ...prev.order,
+              status,
+              proofs: proof ? [...(prev.order.proofs ?? []), proof] : prev.order.proofs,
+            },
+          }
+        : prev,
+    );
+  };
+
+  const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+  if (route.page === 'admin') {
+    return (
+      <ErrorBoundary>
+        <AdminDashboard
+          firebaseUser={firebaseUser}
+          firebaseIsAdmin={firebaseIsAdmin}
+          adminToken={adminToken}
+          adminActor={adminActor}
+          onSetAdminSession={(t, a) => {
+            setAdminToken(t);
+            setAdminActor(a);
+          }}
+          onRefreshPublicStore={refreshPublicStore}
+          onBackToStore={() => navigate({ page: 'home' })}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  const activeProduct =
+    route.page === 'product'
+      ? products.find((p) => p.slug === route.slug && p.availability !== 'archived')
+      : undefined;
+
+  return (
+    <ErrorBoundary>
+      <div className="min-h-screen flex flex-col bg-white text-[#17233C]">
+        <Header
+          config={publicConfig}
+          departments={departments}
+          cartCount={totalCartCount}
+          currentRoute={route}
+          onNavigate={navigate}
+          onOpenCart={() => setCartOpen(true)}
+        />
+
+        <div className="flex-1">
+          {route.page === 'home' && (
+            <HomePage
+              config={publicConfig}
+              departments={departments}
+              products={products}
+              onNavigate={navigate}
+            />
+          )}
+
+          {route.page === 'shop' && (
+            <ShopPage
+              key={`${route.departmentSlug ?? 'all'}-${route.filter ?? 'none'}`}
+              config={publicConfig}
+              departments={departments}
+              products={products}
+              departmentSlug={route.departmentSlug}
+              initialFilter={route.filter}
+              initialSearch={route.search}
+              onNavigate={navigate}
+            />
+          )}
+
+          {route.page === 'product' &&
+            (activeProduct ? (
+              <ProductDetailPage
+                product={activeProduct}
+                department={departments.find((d) => d.id === activeProduct.departmentId)}
+                relatedProducts={products.filter(
+                  (p) =>
+                    p.id !== activeProduct.id &&
+                    p.availability !== 'archived' &&
+                    (p.departmentId === activeProduct.departmentId || p.featured),
+                )}
+                departments={departments}
+                config={publicConfig}
+                onAddToCart={handleAddToCart}
+                onNavigate={navigate}
+              />
+            ) : (
+              <main className="max-w-[960px] mx-auto px-4 sm:px-8 py-20 text-center">
+                <h1 className="font-display text-[28px] font-semibold text-[#17233C] mb-3">
+                  Product not found
+                </h1>
+                <p className="text-[15px] text-slate-600 mb-6">
+                  This item may have been archived or moved.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate({ page: 'shop' })}
+                  className="px-6 py-3 bg-[#17233C] text-white text-[14px] font-medium cursor-pointer"
+                >
+                  Browse All Collections
+                </button>
+              </main>
+            ))}
+
+          {route.page === 'checkout' && (
+            <CheckoutPage
+              items={cart}
+              config={publicConfig}
+              onOrderCreated={handleOrderCreated}
+              onNavigate={navigate}
+            />
+          )}
+
+          {route.page === 'order-confirmation' &&
+            (recentOrder && recentOrder.order.orderNumber === route.orderNumber ? (
+              <OrderConfirmationPage
+                order={recentOrder.order}
+                banking={recentOrder.banking}
+                config={publicConfig}
+                onStatusUpdated={handleProofStatusUpdate}
+                onNavigate={navigate}
+              />
+            ) : (
+              <TrackOrderPage
+                initialOrderNumber={route.orderNumber}
+                config={publicConfig}
+                defaultBanking={bankingConfig}
+              />
+            ))}
+
+          {route.page === 'track' && (
+            <TrackOrderPage
+              initialOrderNumber={route.orderNumber}
+              config={publicConfig}
+              defaultBanking={bankingConfig}
+            />
+          )}
+
+          {route.page === 'legal' && (
+            <LegalPageView
+              pages={legalPages}
+              activePageId={route.pageId}
+              config={publicConfig}
+              onNavigate={navigate}
+            />
+          )}
+        </div>
+
+        <Footer
+          config={publicConfig}
+          departments={departments}
+          legalPages={legalPages}
+          onNavigate={navigate}
+        />
+
+        <CartDrawer
+          open={cartOpen}
+          items={cart}
+          products={products}
+          config={publicConfig}
+          onClose={() => setCartOpen(false)}
+          onUpdateQuantity={handleUpdateQty}
+          onUpdatePersonalisation={handleUpdatePersonalisation}
+          onRemoveItem={handleRemoveItem}
+          onNavigate={navigate}
+        />
+      </div>
+    </ErrorBoundary>
+  );
+}

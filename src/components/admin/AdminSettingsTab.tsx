@@ -1,0 +1,746 @@
+import { ChangeEvent, FormEvent, useState } from 'react';
+import { CloudUpload, Download, Upload } from 'lucide-react';
+import {
+  BankingConfig,
+  EmailTemplate,
+  IntegrationsConfig,
+  LegalPage,
+  Product,
+  PublicStoreConfig,
+} from '../../types/domain';
+import { PAYMENT_GATEWAY_REGISTRY } from '../../services/paymentAdapters';
+import { getLowStockProducts, parseInventoryCsv } from '../../services/inventoryAdapters';
+
+interface AdminSettingsTabProps {
+  mode: 'settings' | 'legal' | 'templates' | 'integrations';
+  publicConfig: PublicStoreConfig;
+  bankingConfig: BankingConfig;
+  integrationsConfig: IntegrationsConfig;
+  legalPages: LegalPage[];
+  emailTemplates: EmailTemplate[];
+  products: Product[];
+  adminToken: string;
+  firebaseIsAdmin: boolean;
+  envStatus?: {
+    emailConfigured: boolean;
+    whatsappConfigured: boolean;
+    gateways: Record<string, { configured: boolean; active: boolean }>;
+    inventoryWebhookConfigured: boolean;
+  };
+  onSaveSettings: (
+    pub: PublicStoreConfig,
+    bank: BankingConfig,
+    integ: IntegrationsConfig,
+  ) => Promise<void>;
+  onSaveLegal: (page: LegalPage) => Promise<void>;
+  onSaveTemplate: (tpl: EmailTemplate) => Promise<void>;
+  onBulkInventoryUpdate: (
+    updates: Array<{ sku: string; stockQuantity: number; lowStockThreshold?: number; price?: number }>,
+  ) => Promise<number>;
+  onSeedFirestore: () => Promise<void>;
+}
+
+export function AdminSettingsTab({
+  mode,
+  publicConfig,
+  bankingConfig,
+  integrationsConfig,
+  legalPages,
+  emailTemplates,
+  products,
+  adminToken,
+  firebaseIsAdmin,
+  envStatus,
+  onSaveSettings,
+  onSaveLegal,
+  onSaveTemplate,
+  onBulkInventoryUpdate,
+  onSeedFirestore,
+}: AdminSettingsTabProps) {
+  const [pub, setPub] = useState(publicConfig);
+  const [bank, setBank] = useState(bankingConfig);
+  const [integ, setInteg] = useState(integrationsConfig);
+  const [activeLegalId, setActiveLegalId] = useState(legalPages[0]?.id ?? 'terms');
+  const [activeTplId, setActiveTplId] = useState(emailTemplates[0]?.id ?? 'order_received');
+  const [statusMsg, setStatusMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleSaveAll = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatusMsg('');
+    try {
+      await onSaveSettings(pub, bank, integ);
+      setStatusMsg('Store settings and banking instructions saved.');
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Unable to save settings.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadCsv = async () => {
+    const res = await fetch('/api/admin/inventory/export.csv', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'xl-media-inventory.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportCsv = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseInventoryCsv(text);
+    if (parsed.errors.length > 0 && parsed.updates.length === 0) {
+      setStatusMsg(parsed.errors.join(' '));
+      return;
+    }
+    const count = await onBulkInventoryUpdate(parsed.updates);
+    setStatusMsg(`Synchronised ${count} SKU(s) from CSV.${parsed.errors.length ? ` Skipped: ${parsed.errors.length}.` : ''}`);
+  };
+
+  if (mode === 'settings') {
+    return (
+      <form onSubmit={handleSaveAll} className="space-y-6 max-w-4xl">
+        {statusMsg && (
+          <p role="status" className="text-[13px] bg-[#EFF3F0] border border-[#5E7866]/40 px-4 py-2.5 text-[#17233C]">
+            {statusMsg}
+          </p>
+        )}
+
+        {/* Store Identity & Contact */}
+        <section className="bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]">
+          <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+            Brand &amp; Contact Details
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Store Name</label>
+              <input
+                value={pub.storeName}
+                onChange={(e) => setPub({ ...pub, storeName: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Header Wordmark</label>
+              <input
+                value={pub.logoText}
+                onChange={(e) => setPub({ ...pub, logoText: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Contact Email</label>
+              <input
+                value={pub.contactEmail}
+                onChange={(e) => setPub({ ...pub, contactEmail: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">WhatsApp / Phone Number</label>
+              <input
+                value={pub.whatsappNumber}
+                onChange={(e) => setPub({ ...pub, whatsappNumber: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">Top Announcement Strip</label>
+              <input
+                value={pub.announcementBanner}
+                onChange={(e) => setPub({ ...pub, announcementBanner: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Sole Proprietorship / Future CIPC Transition */}
+        <section className="bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]">
+          <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+            Legal Seller &amp; Tax Disclosure (Sole Proprietorship → Company Ready)
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Legal Entity Type</label>
+              <input
+                value={pub.legalEntityType}
+                onChange={(e) => setPub({ ...pub, legalEntityType: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Legal Seller / Proprietor Full Name
+              </label>
+              <input
+                value={pub.legalSellerName}
+                onChange={(e) => setPub({ ...pub, legalSellerName: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                CIPC Registration (leave as Sole Prop until registered)
+              </label>
+              <input
+                value={pub.registrationNumber}
+                onChange={(e) => setPub({ ...pub, registrationNumber: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Operating Area</label>
+              <input
+                value={pub.operatingArea}
+                onChange={(e) => setPub({ ...pub, operatingArea: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">Public Disclosure Statement</label>
+              <textarea
+                rows={2}
+                value={pub.legalDisclosure}
+                onChange={(e) => setPub({ ...pub, legalDisclosure: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-6 pt-2">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pub.vatRegistered}
+                onChange={(e) => setPub({ ...pub, vatRegistered: e.target.checked })}
+              />
+              <span>VAT Registered</span>
+            </label>
+            {pub.vatRegistered && (
+              <>
+                <input
+                  type="number"
+                  value={pub.vatRate}
+                  onChange={(e) => setPub({ ...pub, vatRate: Number(e.target.value) || 0 })}
+                  className="w-24 border border-[#D1D5DB] px-2.5 py-1.5"
+                  placeholder="15%"
+                />
+                <input
+                  value={pub.vatNumber}
+                  onChange={(e) => setPub({ ...pub, vatNumber: e.target.value })}
+                  className="border border-[#D1D5DB] px-2.5 py-1.5"
+                  placeholder="VAT number"
+                />
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Deposits, Delivery & Collection */}
+        <section className="bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]">
+          <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+            Deposits, Delivery &amp; Collection (ZAR)
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Default Deposit (%)</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={pub.defaultDepositPercentage}
+                onChange={(e) =>
+                  setPub({
+                    ...pub,
+                    defaultDepositPercentage: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                  })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2 tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Standard Delivery Fee (ZAR)</label>
+              <input
+                type="number"
+                min={0}
+                value={pub.standardDeliveryFee}
+                onChange={(e) =>
+                  setPub({ ...pub, standardDeliveryFee: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2 tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Free Delivery Threshold (ZAR)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={pub.freeDeliveryThreshold}
+                onChange={(e) =>
+                  setPub({
+                    ...pub,
+                    freeDeliveryThreshold: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2 tabular-nums"
+              />
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pub.collectionEnabled}
+              onChange={(e) => setPub({ ...pub, collectionEnabled: e.target.checked })}
+            />
+            <span>Allow customers to select Scheduled Collection at checkout</span>
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Collection Location</label>
+              <input
+                value={pub.collectionLocation}
+                onChange={(e) => setPub({ ...pub, collectionLocation: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Collection Instructions</label>
+              <input
+                value={pub.collectionInstructions}
+                onChange={(e) => setPub({ ...pub, collectionInstructions: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* EFT Banking Instructions */}
+        <section className="bg-white border border-[#17233C] p-6 space-y-4 text-[13px]">
+          <div className="flex items-center justify-between gap-4">
+            <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+              EFT Banking Instructions (Shown on Order Confirmation &amp; Balance Requests)
+            </h3>
+            <span
+              className={`text-[11px] font-medium ${
+                bank.isConfigured ? 'text-[#5E7866]' : 'text-[#A9894C]'
+              }`}
+            >
+              {bank.isConfigured ? 'Live configured' : 'Placeholders active'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Bank Name</label>
+              <input
+                value={bank.bankName}
+                onChange={(e) => setBank({ ...bank, bankName: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Account Holder</label>
+              <input
+                value={bank.accountHolder}
+                onChange={(e) => setBank({ ...bank, accountHolder: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Account Type</label>
+              <input
+                value={bank.accountType}
+                onChange={(e) => setBank({ ...bank, accountType: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Branch Code</label>
+              <input
+                value={bank.branchCode}
+                onChange={(e) => setBank({ ...bank, branchCode: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2 font-mono"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">Account Number</label>
+              <input
+                value={bank.accountNumber}
+                onChange={(e) => setBank({ ...bank, accountNumber: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2 font-mono"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">Customer Payment Note</label>
+              <textarea
+                rows={2}
+                value={bank.paymentInstructions}
+                onChange={(e) => setBank({ ...bank, paymentInstructions: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={bank.isConfigured}
+              onChange={(e) => setBank({ ...bank, isConfigured: e.target.checked })}
+            />
+            <span>Mark banking details as verified &amp; ready for real customer EFT transfers</span>
+          </label>
+        </section>
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="px-6 py-3 bg-[#17233C] text-white text-[13px] font-medium hover:bg-[#10192C] disabled:opacity-60 cursor-pointer"
+        >
+          {busy ? 'Saving…' : 'Save Store & Banking Settings'}
+        </button>
+      </form>
+    );
+  }
+
+  if (mode === 'legal') {
+    const active = legalPages.find((p) => p.id === activeLegalId) ?? legalPages[0];
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-3 bg-white border border-[#E5E7EB] divide-y divide-[#ECEEF1]">
+          {legalPages.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                setActiveLegalId(p.id);
+                setStatusMsg('');
+              }}
+              className={`w-full text-left px-4 py-3 text-[13px] cursor-pointer ${
+                p.id === active?.id ? 'bg-[#EFF3F0] font-semibold text-[#17233C]' : 'text-slate-600'
+              }`}
+            >
+              {p.title}
+            </button>
+          ))}
+        </div>
+        {active && (
+          <form
+            key={active.id}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              await onSaveLegal({
+                id: active.id,
+                title: String(f.get('title') ?? active.title),
+                subtitle: String(f.get('subtitle') ?? ''),
+                lastReviewed: String(f.get('lastReviewed') ?? ''),
+                content: String(f.get('content') ?? ''),
+              });
+              setStatusMsg(`Saved "${active.title}".`);
+            }}
+            className="lg:col-span-9 bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]"
+          >
+            {statusMsg && <p className="text-[#5E7866] text-[12px]">{statusMsg}</p>}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[12px] font-medium mb-1">Page Title</label>
+                <input
+                  name="title"
+                  defaultValue={active.title}
+                  className="w-full border border-[#D1D5DB] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] font-medium mb-1">Last Reviewed Label</label>
+                <input
+                  name="lastReviewed"
+                  defaultValue={active.lastReviewed}
+                  className="w-full border border-[#D1D5DB] px-3 py-2"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Subtitle</label>
+              <input
+                name="subtitle"
+                defaultValue={active.subtitle}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Document Body</label>
+              <textarea
+                name="content"
+                rows={14}
+                defaultValue={active.content}
+                className="w-full border border-[#D1D5DB] px-3 py-2 leading-relaxed"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-5 py-2.5 bg-[#17233C] text-white text-[13px] font-medium cursor-pointer"
+            >
+              Save Legal Page
+            </button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  if (mode === 'templates') {
+    const active = emailTemplates.find((t) => t.id === activeTplId) ?? emailTemplates[0];
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-4 bg-white border border-[#E5E7EB] divide-y divide-[#ECEEF1]">
+          {emailTemplates.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setActiveTplId(t.id);
+                setStatusMsg('');
+              }}
+              className={`w-full text-left px-4 py-3 text-[12px] cursor-pointer ${
+                t.id === active?.id ? 'bg-[#EFF3F0] font-semibold text-[#17233C]' : 'text-slate-600'
+              }`}
+            >
+              <span className="block">{t.name}</span>
+              <span className="text-[11px] text-slate-400">Trigger: {t.triggerStatus}</span>
+            </button>
+          ))}
+        </div>
+        {active && (
+          <form
+            key={active.id}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              await onSaveTemplate({
+                ...active,
+                subject: String(f.get('subject') ?? ''),
+                body: String(f.get('body') ?? ''),
+                whatsappBody: String(f.get('whatsappBody') ?? ''),
+              });
+              setStatusMsg(`Saved template "${active.name}".`);
+            }}
+            className="lg:col-span-8 bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]"
+          >
+            <div className="text-[11px] text-slate-500 bg-[#F6F7F8] p-3 font-mono">
+              Placeholders: {'{{orderNumber}} {{customerName}} {{itemsSummary}} {{subtotal}} {{deliveryFee}} {{total}} {{depositRequired}} {{amountPaid}} {{balanceRemaining}} {{estimatedCompletion}} {{bankName}} {{accountNumber}} {{branchCode}} {{publicNote}}'}
+            </div>
+            {statusMsg && <p className="text-[#5E7866] text-[12px]">{statusMsg}</p>}
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Email Subject</label>
+              <input
+                name="subject"
+                defaultValue={active.subject}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Email Body</label>
+              <textarea
+                name="body"
+                rows={10}
+                defaultValue={active.body}
+                className="w-full border border-[#D1D5DB] px-3 py-2 font-sans text-[12px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                WhatsApp Message Body (Ready for future WhatsApp Business API)
+              </label>
+              <textarea
+                name="whatsappBody"
+                rows={3}
+                defaultValue={active.whatsappBody}
+                className="w-full border border-[#D1D5DB] px-3 py-2 text-[12px]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-5 py-2.5 bg-[#17233C] text-white text-[13px] font-medium cursor-pointer"
+            >
+              Save Template
+            </button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  // Integrations & Automated Inventory Panel
+  const lowStock = getLowStockProducts(products);
+  return (
+    <div className="space-y-6 max-w-4xl text-[13px]">
+      {statusMsg && (
+        <p role="status" className="bg-[#EFF3F0] border border-[#5E7866]/40 px-4 py-2.5 text-[#17233C]">
+          {statusMsg}
+        </p>
+      )}
+
+      {/* Payment Gateway Adapter Architecture */}
+      <section className="bg-white border border-[#E5E7EB] p-6 space-y-4">
+        <div>
+          <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+            Payment Gateways &amp; EFT Architecture
+          </h3>
+          <p className="text-[12px] text-slate-600 mt-1">
+            Manual Bank EFT is active for Phase 1. Major South African payment gateways share the
+            same checkout adapter interface so they can be activated later via server-side{' '}
+            <span className="font-mono">.env</span> credentials without rebuilding checkout.
+          </p>
+        </div>
+        <div className="divide-y divide-[#ECEEF1] border border-[#ECEEF1]">
+          {PAYMENT_GATEWAY_REGISTRY.map((gw) => {
+            const configured = envStatus?.gateways?.[gw.id]?.configured ?? gw.id === 'eft';
+            return (
+              <div key={gw.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-[#17233C]">{gw.name}</p>
+                  <p className="text-[12px] text-slate-600 mt-0.5">{gw.description}</p>
+                  {gw.requiredEnvVars.length > 0 && (
+                    <p className="text-[11px] font-mono text-slate-400 mt-1">
+                      Env vars: {gw.requiredEnvVars.join(', ')}
+                    </p>
+                  )}
+                </div>
+                <span
+                  className={`text-[12px] font-medium whitespace-nowrap shrink-0 ${
+                    gw.phase === 'active'
+                      ? 'text-[#5E7866]'
+                      : configured
+                        ? 'text-[#17233C]'
+                        : 'text-slate-400'
+                  }`}
+                >
+                  {gw.phase === 'active'
+                    ? 'Active (Phase 1)'
+                    : configured
+                      ? 'Keys detected (Standby)'
+                      : 'Awaiting env credentials'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Automated Inventory Management Tools */}
+      <section className="bg-white border border-[#E5E7EB] p-6 space-y-4">
+        <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+          Automated Inventory Management
+        </h3>
+        <div className="space-y-2.5">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={integ.autoDeductStockOnConfirm}
+              onChange={(e) => {
+                const next = { ...integ, autoDeductStockOnConfirm: e.target.checked };
+                setInteg(next);
+                void onSaveSettings(pub, bank, next);
+              }}
+            />
+            <span>Automatically deduct tracked stock quantities when an EFT payment is verified</span>
+          </label>
+          <p className="text-[12px] text-slate-500">
+            External webhook endpoint: <span className="font-mono text-[#17233C]">POST /api/webhooks/inventory</span>{' '}
+            (header: <span className="font-mono">x-xl-inventory-secret</span> ·{' '}
+            {envStatus?.inventoryWebhookConfigured ? 'secret configured' : 'set INVENTORY_WEBHOOK_SECRET in .env'}).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-3 pt-2">
+          <button
+            type="button"
+            onClick={() => void handleDownloadCsv()}
+            className="inline-flex items-center gap-2 px-4 py-2 border border-[#17233C] text-[#17233C] text-[12px] font-medium hover:bg-[#17233C] hover:text-white transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Inventory CSV</span>
+          </button>
+          <label className="inline-flex items-center gap-2 px-4 py-2 bg-[#17233C] text-white text-[12px] font-medium hover:bg-[#10192C] cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
+            <span>Bulk Import Stock CSV</span>
+            <input type="file" accept=".csv,text/csv" onChange={handleImportCsv} className="hidden" />
+          </label>
+        </div>
+
+        {lowStock.length > 0 && (
+          <div className="bg-[#F7F3EA] border border-[#C6AB74]/60 p-4 space-y-1 text-[12px]">
+            <p className="font-semibold text-[#17233C]">Low-Stock Attention ({lowStock.length})</p>
+            {lowStock.map((p) => (
+              <p key={p.id} className="tabular-nums text-slate-700">
+                <span className="font-mono">{p.sku}</span> · {p.name} — <strong>{p.stockQuantity}</strong> left (threshold {p.lowStockThreshold})
+              </p>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Email, WhatsApp & Cloud Firestore Sync */}
+      <section className="bg-white border border-[#E5E7EB] p-6 space-y-4">
+        <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+          Email, WhatsApp &amp; Cloud Firestore Sync
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[12px]">
+          <div className="bg-[#F6F7F8] p-4">
+            <p className="font-medium text-[#17233C]">Email Delivery</p>
+            <p className="text-slate-600 mt-0.5">
+              {envStatus?.emailConfigured
+                ? 'Configured via server environment.'
+                : 'Draft-only mode (no SMTP/API key configured).'}
+            </p>
+          </div>
+          <div className="bg-[#F6F7F8] p-4">
+            <p className="font-medium text-[#17233C]">WhatsApp Business Cloud</p>
+            <p className="text-slate-600 mt-0.5">
+              {envStatus?.whatsappConfigured
+                ? 'Configured via server environment.'
+                : 'Draft-only mode (ready for Meta token in .env).'}
+            </p>
+          </div>
+        </div>
+        <div className="pt-2 border-t border-[#ECEEF1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-[12px] text-slate-600">
+            {firebaseIsAdmin
+              ? 'Google Admin verified — push starter/current catalogue and settings directly to Cloud Firestore.'
+              : 'Sign in with your verified Google Admin account to run direct Cloud Firestore batch sync.'}
+          </p>
+          <button
+            type="button"
+            disabled={!firebaseIsAdmin || busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSeedFirestore();
+                setStatusMsg('Catalogue, legal pages, templates, and store config synced to Cloud Firestore.');
+              } catch (err) {
+                setStatusMsg(err instanceof Error ? err.message : 'Firestore sync failed.');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 border border-[#17233C] text-[12px] font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <CloudUpload className="w-3.5 h-3.5" />
+            <span>Sync to Firestore</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}

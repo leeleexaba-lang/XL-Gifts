@@ -1,0 +1,435 @@
+{
+  "entities": {
+    "Department": {
+      "title": "Department",
+      "description": "Storefront product department with optional subcategories managed by the administrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "editorialNote": { "type": "string", "maxLength": 240 },
+        "heroImage": { "type": "string", "maxLength": 500 },
+        "subcategories": { "type": "array", "description": "Up to 20 subcategory names." },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "name", "description", "sortOrder", "active"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Public storefront product record. Sensitive supplier costs are isolated in productCosts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 100, "pattern": "^[a-z0-9\\-]+$" },
+        "sku": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 140 },
+        "departmentId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subcategory": { "type": "string", "maxLength": 100 },
+        "shortDescription": { "type": "string", "maxLength": 320 },
+        "description": { "type": "string", "maxLength": 2400 },
+        "price": { "type": "number" },
+        "orderMode": {
+          "type": "string",
+          "enum": ["personalised_preorder", "standard", "custom_quote"]
+        },
+        "depositPercentage": { "type": "number" },
+        "images": { "type": "array" },
+        "colours": { "type": "array" },
+        "sizes": { "type": "array" },
+        "personalisationEnabled": { "type": "boolean" },
+        "personalisationFields": { "type": "array" },
+        "leadTimeLabel": { "type": "string", "maxLength": 120 },
+        "availability": {
+          "type": "string",
+          "enum": ["available", "preorder", "low_stock", "out_of_stock", "archived"]
+        },
+        "stockQuantity": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "trackInventory": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "bestSeller": { "type": "boolean" },
+        "isSample": { "type": "boolean" },
+        "monogramPreviewStyle": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "slug",
+        "sku",
+        "name",
+        "departmentId",
+        "price",
+        "orderMode",
+        "personalisationEnabled",
+        "availability"
+      ]
+    },
+    "ProductCost": {
+      "title": "ProductCost",
+      "description": "Admin-only supplier cost and sourcing link isolated from public product catalogue.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierId": { "type": "string", "maxLength": 80 },
+        "supplierProductUrl": { "type": "string", "maxLength": 500 },
+        "supplierSku": { "type": "string", "maxLength": 100 },
+        "unitCost": { "type": "number" },
+        "estimatedShippingCost": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "unitCost"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Admin-only supplier directory record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 140 },
+        "website": { "type": "string", "maxLength": 400 },
+        "productUrl": { "type": "string", "maxLength": 400 },
+        "productReference": { "type": "string", "maxLength": 120 },
+        "purchasePrice": { "type": "number" },
+        "shippingCost": { "type": "number" },
+        "expectedLeadTime": { "type": "string", "maxLength": 120 },
+        "trackingNotes": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Private full customer order containing PII. Restricted to admin reads; guest creation strictly validated.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "maxLength": 32, "pattern": "^XL-[0-9]{6}$" },
+        "lookupHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "trackingCodeHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "idempotencyKey": { "type": "string", "maxLength": 120 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Awaiting Deposit",
+            "Awaiting Deposit Verification",
+            "Deposit Confirmed",
+            "Supplier Order Pending",
+            "Ordered from Supplier",
+            "Supplier Processing",
+            "In Transit",
+            "Received by Store",
+            "Ready for Collection/Dispatch",
+            "Balance Due",
+            "Balance Verification",
+            "Paid in Full",
+            "Dispatched",
+            "Completed",
+            "Cancelled",
+            "Refund Pending",
+            "Refunded"
+          ]
+        },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "customerEmail": { "type": "string", "maxLength": 180 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "fulfillmentMethod": { "type": "string", "enum": ["delivery", "collection"] },
+        "deliveryAddress": { "type": "string", "maxLength": 400 },
+        "deliverySuburb": { "type": "string", "maxLength": 120 },
+        "deliveryCity": { "type": "string", "maxLength": 120 },
+        "deliveryPostalCode": { "type": "string", "maxLength": 20 },
+        "deliveryInstructions": { "type": "string", "maxLength": 500 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "total": { "type": "number" },
+        "depositRequired": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "balanceRemaining": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "paymentVerified": { "type": "boolean" },
+        "termsAccepted": { "type": "boolean" },
+        "personalisationPolicyAccepted": { "type": "boolean" },
+        "supplierCost": { "type": "number" },
+        "actualDeliveryCost": { "type": "number" },
+        "refundedAmount": { "type": "number" },
+        "supplierTracking": { "type": "string", "maxLength": 300 },
+        "estimatedCompletion": { "type": "string", "maxLength": 80 },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "publicNote": { "type": "string", "maxLength": 600 },
+        "submittedProofToken": { "type": "string", "maxLength": 64 },
+        "balanceRequestedAt": { "type": "string", "maxLength": 64 },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderNumber",
+        "lookupHash",
+        "status",
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "fulfillmentMethod",
+        "items",
+        "subtotal",
+        "deliveryFee",
+        "total",
+        "depositRequired",
+        "amountPaid",
+        "balanceRemaining",
+        "paymentMethod",
+        "paymentVerified",
+        "termsAccepted",
+        "personalisationPolicyAccepted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderLookup": {
+      "title": "OrderLookup",
+      "description": "PII-minimised tracking projection keyed by SHA-256(orderNumber:emailLower) or SHA-256(orderNumber:trackingCode).",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "maxLength": 32, "pattern": "^XL-[0-9]{6}$" },
+        "maskedEmail": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "maxLength": 60 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "total": { "type": "number" },
+        "depositRequired": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "balanceRemaining": { "type": "number" },
+        "fulfillmentMethod": { "type": "string", "enum": ["delivery", "collection"] },
+        "deliveryCity": { "type": "string", "maxLength": 120 },
+        "estimatedCompletion": { "type": "string", "maxLength": 80 },
+        "publicNote": { "type": "string", "maxLength": 600 },
+        "balanceRequestedAt": { "type": "string", "maxLength": 64 },
+        "proofCount": { "type": "number" },
+        "orderDateIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "orderNumber",
+        "status",
+        "items",
+        "subtotal",
+        "deliveryFee",
+        "total",
+        "depositRequired",
+        "amountPaid",
+        "balanceRemaining",
+        "fulfillmentMethod",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderProof": {
+      "title": "OrderProof",
+      "description": "Uploaded proof-of-payment metadata record for an order (never auto-confirms receipt).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileId": { "type": "string", "maxLength": 120 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "number" },
+        "kind": { "type": "string", "enum": ["deposit", "balance", "additional"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "lookupHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "uploadedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "fileId", "fileName", "mimeType", "sizeBytes", "kind", "lookupHash", "createdAt"]
+    },
+    "OrderPayment": {
+      "title": "OrderPayment",
+      "description": "Admin-verified payment or refund ledger record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["deposit", "balance", "partial", "refund"] },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "maxLength": 60 },
+        "bankReference": { "type": "string", "maxLength": 120 },
+        "paymentDate": { "type": "string", "maxLength": 40 },
+        "confirmedBy": { "type": "string", "maxLength": 180 },
+        "idempotencyKey": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "type", "amount", "method", "paymentDate", "confirmedBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable order and payment audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "actor": { "type": "string", "maxLength": 180 },
+        "fromStatus": { "type": "string", "maxLength": 60 },
+        "toStatus": { "type": "string", "maxLength": 60 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "action", "summary", "actor", "createdAt"]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Storefront configuration documents split into public, banking, and admin-only integrations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id"]
+    },
+    "LegalPage": {
+      "title": "LegalPage",
+      "description": "Editable legal and policy document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 60, "pattern": "^[a-z0-9\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "content": { "type": "string", "maxLength": 16000 },
+        "lastReviewed": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "content"]
+    },
+    "EmailTemplate": {
+      "title": "EmailTemplate",
+      "description": "Admin-editable branded communication template for email and future WhatsApp notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 60, "pattern": "^[a-z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "triggerStatus": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 6000 },
+        "whatsappBody": { "type": "string", "maxLength": 1600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "subject", "body"]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "Email newsletter subscriber with explicit POPIA consent.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 180 },
+        "consent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "consent", "createdAt"]
+    },
+    "QuoteRequest": {
+      "title": "QuoteRequest",
+      "description": "Custom or bulk corporate quotation enquiry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "maxLength": 80 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "customerEmail": { "type": "string", "maxLength": 180 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "companyName": { "type": "string", "maxLength": 140 },
+        "quantity": { "type": "number" },
+        "details": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["new", "quoted", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productName", "customerName", "customerEmail", "quantity", "status", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator RBAC membership document.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 180 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/departments/{deptId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Storefront departments (public read, admin write)."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public product catalogue (public read, admin write)."
+    },
+    "/productCosts/{productId}": {
+      "schema": { "$ref": "#/entities/ProductCost" },
+      "description": "Admin-only supplier costs isolated from public catalogue."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Admin-only supplier directory."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Full customer orders with PII (guest create locked to Awaiting Deposit, admin read/write)."
+    },
+    "/orders/{orderId}/proofs/{proofId}": {
+      "schema": { "$ref": "#/entities/OrderProof" },
+      "description": "Proof of payment uploads verified against parent order lookupHash."
+    },
+    "/orders/{orderId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/OrderPayment" },
+      "description": "Admin-verified payment and refund records."
+    },
+    "/orders/{orderId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable order and payment status audit logs."
+    },
+    "/orderLookups/{lookupHash}": {
+      "schema": { "$ref": "#/entities/OrderLookup" },
+      "description": "PII-minimised customer order tracking projection keyed by SHA-256 hash."
+    },
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Storefront settings (public & banking docs readable, integrations admin-only)."
+    },
+    "/legalPages/{pageId}": {
+      "schema": { "$ref": "#/entities/LegalPage" },
+      "description": "Editable legal disclosures and POPIA/store policies."
+    },
+    "/emailTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/EmailTemplate" },
+      "description": "Admin-only customer email and WhatsApp message templates."
+    },
+    "/newsletterSubscribers/{subId}": {
+      "schema": { "$ref": "#/entities/NewsletterSubscriber" },
+      "description": "Newsletter signups with POPIA consent."
+    },
+    "/quoteRequests/{quoteId}": {
+      "schema": { "$ref": "#/entities/QuoteRequest" },
+      "description": "Custom and corporate quotation requests."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Trusted administrator RBAC membership."
+    }
+  }
+}

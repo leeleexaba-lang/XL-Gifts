@@ -1,0 +1,6 @@
+{
+  "name": "XL Media Store",
+  "description": "Personalised gifts, embroidered home linen, and thoughtful keepsakes made to order in Johannesburg and delivered across Gauteng, South Africa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
