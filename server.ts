@@ -3,7 +3,6 @@ import express, { Request, Response, NextFunction } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createServer as createViteServer } from 'vite';
 import {
   InMemorySessionStore,
   SlidingWindowRateLimiter,
@@ -521,6 +520,14 @@ app.post('/api/uploads/proof', enforceLimit(uploadLimiter), (req, res) => {
       (o.lookupHash === lookupHash || o.trackingCodeHash === lookupHash),
   );
 
+  if (!order) {
+    res.status(404).json({
+      error:
+        'No matching order was found for this proof of payment. Check your order number and email address or tracking code, then try again.',
+    });
+    return;
+  }
+
   const fileId = `pop_${crypto.randomBytes(10).toString('hex')}${mimeToExtension(detectedMime)}`;
   const targetPath = resolveConfinedPath(PROOFS_DIR, fileId);
   if (!targetPath) {
@@ -862,10 +869,25 @@ app.patch('/api/admin/orders/:orderId', requireAdmin, (req, res) => {
   const prevStatus = order.status;
 
   if (patch.status && ORDER_STATUSES.includes(patch.status as OrderStatus)) {
-    // Prevent marking order Completed if balance remains unpaid unless explicitly moved manually via status note
+    // Never allow an order to be marked Completed/Paid in Full while money is still owed.
+    if (
+      (patch.status === 'Completed' || patch.status === 'Paid in Full') &&
+      order.balanceRemaining > 0
+    ) {
+      res.status(400).json({
+        error: `This order cannot be marked "${patch.status}" while R${order.balanceRemaining.toFixed(2)} remains unpaid. Record the payment first.`,
+      });
+      return;
+    }
     order.status = patch.status as OrderStatus;
   }
   if (patch.requestBalance) {
+    if (order.balanceRemaining <= 0) {
+      res.status(400).json({
+        error: 'This order has no outstanding balance, so a balance request cannot be raised.',
+      });
+      return;
+    }
     order.status = 'Balance Due';
     order.balanceRequestedAt = nowIso;
   }
@@ -1237,7 +1259,9 @@ app.post('/api/webhooks/inventory', (req, res) => {
   const items = Array.isArray(req.body?.items) ? req.body.items : [];
   let updated = 0;
   for (const item of items) {
-    const prod = state.products.find((p) => p.sku === String(item?.sku ?? ''));
+    const prod = state.products.find(
+      (p) => p.sku.toLowerCase() === String(item?.sku ?? '').trim().toLowerCase(),
+    );
     if (prod && Number.isFinite(Number(item?.stockQuantity))) {
       const target = Math.max(0, Math.floor(Number(item.stockQuantity)));
       const adj = computeInventoryAdjustment(prod, target - prod.stockQuantity);
@@ -1281,12 +1305,19 @@ app.post('/api/admin/communications/render', requireAdmin, (req, res) => {
   });
 });
 
+// Unknown API endpoints must return JSON, never the SPA HTML shell.
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
 // ---------------------------------------------------------------------------
 // Frontend Serving (Vite middleware in dev, dist/ in production)
 // ---------------------------------------------------------------------------
 
 async function startServer() {
   if (!isProduction) {
+    // Loaded lazily so production installs can omit the vite devDependency.
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

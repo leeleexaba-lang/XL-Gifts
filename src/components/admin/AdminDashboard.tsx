@@ -173,6 +173,23 @@ export function AdminDashboard({
     Authorization: `Bearer ${adminToken}`,
   };
 
+  // Admin mutations must surface server-side failures instead of silently
+  // pretending a save succeeded.
+  const adminRequest = async (input: string, init?: RequestInit): Promise<Response> => {
+    const res = await fetch(input, init);
+    if (!res.ok) {
+      let message = 'The administrator request could not be completed.';
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) message = body.error;
+      } catch {
+        // Keep the generic message when the server did not return JSON.
+      }
+      throw new Error(message);
+    }
+    return res;
+  };
+
   return (
     <div className="min-h-screen bg-[#F6F7F8] flex flex-col lg:flex-row">
       {/* Sidebar (248px desktop) */}
@@ -452,12 +469,21 @@ export function AdminDashboard({
                             value={q.status}
                             aria-label={`Status for quote from ${q.customerName}`}
                             onChange={async (e) => {
-                              await fetch(`/api/admin/quotes/${encodeURIComponent(q.id)}`, {
-                                method: 'PATCH',
-                                headers: authHeaders,
-                                body: JSON.stringify({ status: e.target.value }),
-                              });
-                              await fetchAdminState();
+                              try {
+                                await adminRequest(
+                                  `/api/admin/quotes/${encodeURIComponent(q.id)}`,
+                                  {
+                                    method: 'PATCH',
+                                    headers: authHeaders,
+                                    body: JSON.stringify({ status: e.target.value }),
+                                  },
+                                );
+                                await fetchAdminState();
+                              } catch (err) {
+                                setError(
+                                  err instanceof Error ? err.message : 'Unable to update quote status.',
+                                );
+                              }
                             }}
                             className="border border-[#D1D5DB] bg-white px-3 py-1.5 text-[12px] shrink-0"
                           >
@@ -481,7 +507,7 @@ export function AdminDashboard({
                   suppliers={data.suppliers}
                   adminToken={adminToken}
                   onSaveProduct={async (product, cost) => {
-                    await fetch(`/api/admin/products/${encodeURIComponent(product.id)}`, {
+                    await adminRequest(`/api/admin/products/${encodeURIComponent(product.id)}`, {
                       method: 'PUT',
                       headers: authHeaders,
                       body: JSON.stringify({ product, cost }),
@@ -491,7 +517,7 @@ export function AdminDashboard({
                     await onRefreshPublicStore();
                   }}
                   onDeleteProduct={async (productId) => {
-                    await fetch(`/api/admin/products/${encodeURIComponent(productId)}`, {
+                    await adminRequest(`/api/admin/products/${encodeURIComponent(productId)}`, {
                       method: 'DELETE',
                       headers: authHeaders,
                     });
@@ -500,7 +526,7 @@ export function AdminDashboard({
                     await onRefreshPublicStore();
                   }}
                   onSaveDepartment={async (dept) => {
-                    await fetch(`/api/admin/departments/${encodeURIComponent(dept.id)}`, {
+                    await adminRequest(`/api/admin/departments/${encodeURIComponent(dept.id)}`, {
                       method: 'PUT',
                       headers: authHeaders,
                       body: JSON.stringify(dept),
@@ -510,7 +536,7 @@ export function AdminDashboard({
                     await onRefreshPublicStore();
                   }}
                   onDeleteDepartment={async (deptId) => {
-                    await fetch(`/api/admin/departments/${encodeURIComponent(deptId)}`, {
+                    await adminRequest(`/api/admin/departments/${encodeURIComponent(deptId)}`, {
                       method: 'DELETE',
                       headers: authHeaders,
                     });
@@ -518,7 +544,7 @@ export function AdminDashboard({
                     await onRefreshPublicStore();
                   }}
                   onSaveSupplier={async (sup) => {
-                    await fetch(`/api/admin/suppliers/${encodeURIComponent(sup.id)}`, {
+                    await adminRequest(`/api/admin/suppliers/${encodeURIComponent(sup.id)}`, {
                       method: 'PUT',
                       headers: authHeaders,
                       body: JSON.stringify(sup),
@@ -527,7 +553,7 @@ export function AdminDashboard({
                     await fetchAdminState();
                   }}
                   onDeleteSupplier={async (supId) => {
-                    await fetch(`/api/admin/suppliers/${encodeURIComponent(supId)}`, {
+                    await adminRequest(`/api/admin/suppliers/${encodeURIComponent(supId)}`, {
                       method: 'DELETE',
                       headers: authHeaders,
                     });
@@ -552,7 +578,7 @@ export function AdminDashboard({
                   firebaseIsAdmin={firebaseIsAdmin}
                   envStatus={data.envStatus}
                   onSaveSettings={async (pub, bank, integ) => {
-                    await fetch('/api/admin/settings', {
+                    await adminRequest('/api/admin/settings', {
                       method: 'PUT',
                       headers: authHeaders,
                       body: JSON.stringify({
@@ -566,7 +592,7 @@ export function AdminDashboard({
                     await onRefreshPublicStore();
                   }}
                   onSaveLegal={async (page) => {
-                    await fetch(`/api/admin/legal/${encodeURIComponent(page.id)}`, {
+                    await adminRequest(`/api/admin/legal/${encodeURIComponent(page.id)}`, {
                       method: 'PUT',
                       headers: authHeaders,
                       body: JSON.stringify(page),
@@ -576,7 +602,7 @@ export function AdminDashboard({
                     await onRefreshPublicStore();
                   }}
                   onSaveTemplate={async (tpl) => {
-                    await fetch(`/api/admin/templates/${encodeURIComponent(tpl.id)}`, {
+                    await adminRequest(`/api/admin/templates/${encodeURIComponent(tpl.id)}`, {
                       method: 'PUT',
                       headers: authHeaders,
                       body: JSON.stringify(tpl),
@@ -585,7 +611,7 @@ export function AdminDashboard({
                     await fetchAdminState();
                   }}
                   onBulkInventoryUpdate={async (updates) => {
-                    const res = await fetch('/api/admin/inventory/bulk-update', {
+                    const res = await adminRequest('/api/admin/inventory/bulk-update', {
                       method: 'POST',
                       headers: authHeaders,
                       body: JSON.stringify({ updates }),

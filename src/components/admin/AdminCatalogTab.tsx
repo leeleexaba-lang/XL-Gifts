@@ -42,6 +42,7 @@ export function AdminCatalogTab({
   onDeleteSupplier,
 }: AdminCatalogTabProps) {
   const [notice, setNotice] = useState('');
+  const [actionError, setActionError] = useState('');
 
   // Product editor state
   const [editingProd, setEditingProd] = useState<Product | null>(null);
@@ -133,6 +134,17 @@ export function AdminCatalogTab({
     }
   };
 
+  const runCatalogAction = async (action: () => Promise<void>): Promise<boolean> => {
+    setActionError('');
+    try {
+      await action();
+      return true;
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'The catalogue change could not be saved.');
+      return false;
+    }
+  };
+
   const saveProductForm = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingProd || !editingProd.name.trim()) return;
@@ -141,12 +153,18 @@ export function AdminCatalogTab({
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, '-')
       .replace(/^-|-$/g, '');
-    await onSaveProduct(
-      { ...editingProd, slug: slug || editingProd.id },
-      { ...editingCost, productId: editingProd.id },
-    );
-    setEditingProd(null);
-    setNotice(`Saved "${editingProd.name}".`);
+    setNotice('');
+    setActionError('');
+    try {
+      await onSaveProduct(
+        { ...editingProd, slug: slug || editingProd.id },
+        { ...editingCost, productId: editingProd.id },
+      );
+      setEditingProd(null);
+      setNotice(`Saved "${editingProd.name}".`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not save the product.');
+    }
   };
 
   if (mode === 'products') {
@@ -167,6 +185,7 @@ export function AdminCatalogTab({
         </div>
 
         {notice && <p className="text-[12px] text-[#5E7866]">{notice}</p>}
+        {actionError && <p className="text-[12px] text-red-700">{actionError}</p>}
 
         {editingProd && (
           <form
@@ -653,7 +672,7 @@ export function AdminCatalogTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onDeleteProduct(p.id)}
+                        onClick={() => void runCatalogAction(() => onDeleteProduct(p.id))}
                         className="text-red-700 hover:underline cursor-pointer"
                       >
                         Delete
@@ -699,17 +718,21 @@ export function AdminCatalogTab({
           </button>
         </div>
 
+        {actionError && <p className="text-[12px] text-red-700">{actionError}</p>}
+
         {editingDept && (
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               if (!editingDept.name.trim()) return;
-              const subs = subcatText
-                .split(',')
-                .map((s) => s.trim())
-                .filter(Boolean);
-              await onSaveDepartment({ ...editingDept, subcategories: subs });
-              setEditingDept(null);
+              const ok = await runCatalogAction(async () => {
+                const subs = subcatText
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                await onSaveDepartment({ ...editingDept, subcategories: subs });
+              });
+              if (ok) setEditingDept(null);
             }}
             className="bg-white border border-[#17233C] p-5 space-y-3 text-[12px]"
           >
@@ -810,7 +833,7 @@ export function AdminCatalogTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void onDeleteDepartment(d.id)}
+                  onClick={() => void runCatalogAction(() => onDeleteDepartment(d.id))}
                   className="text-red-700 hover:underline cursor-pointer"
                 >
                   Delete
@@ -852,13 +875,15 @@ export function AdminCatalogTab({
         </button>
       </div>
 
+      {actionError && <p className="text-[12px] text-red-700">{actionError}</p>}
+
       {editingSup && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             if (!editingSup.name.trim()) return;
-            await onSaveSupplier(editingSup);
-            setEditingSup(null);
+            const ok = await runCatalogAction(() => onSaveSupplier(editingSup));
+            if (ok) setEditingSup(null);
           }}
           className="bg-white border border-[#17233C] p-5 space-y-3 text-[12px]"
         >
@@ -986,7 +1011,7 @@ export function AdminCatalogTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void onDeleteSupplier(s.id)}
+                  onClick={() => void runCatalogAction(() => onDeleteSupplier(s.id))}
                   className="text-red-700 hover:underline cursor-pointer"
                 >
                   Delete

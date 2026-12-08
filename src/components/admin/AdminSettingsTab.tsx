@@ -104,7 +104,11 @@ export function AdminSettingsTab({
       setStatusMsg(parsed.errors.join(' '));
       return;
     }
-    const count = await onBulkInventoryUpdate(parsed.updates);
+    const count = await onBulkInventoryUpdate(parsed.updates).catch((err: unknown) => {
+      setStatusMsg(err instanceof Error ? err.message : 'Could not synchronise inventory.');
+      return null;
+    });
+    if (count === null) return;
     setStatusMsg(`Synchronised ${count} SKU(s) from CSV.${parsed.errors.length ? ` Skipped: ${parsed.errors.length}.` : ''}`);
   };
 
@@ -440,14 +444,18 @@ export function AdminSettingsTab({
             onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
-              await onSaveLegal({
-                id: active.id,
-                title: String(f.get('title') ?? active.title),
-                subtitle: String(f.get('subtitle') ?? ''),
-                lastReviewed: String(f.get('lastReviewed') ?? ''),
-                content: String(f.get('content') ?? ''),
-              });
-              setStatusMsg(`Saved "${active.title}".`);
+              try {
+                await onSaveLegal({
+                  id: active.id,
+                  title: String(f.get('title') ?? active.title),
+                  subtitle: String(f.get('subtitle') ?? ''),
+                  lastReviewed: String(f.get('lastReviewed') ?? ''),
+                  content: String(f.get('content') ?? ''),
+                });
+                setStatusMsg(`Saved "${active.title}".`);
+              } catch (err) {
+                setStatusMsg(err instanceof Error ? err.message : 'Could not save the legal page.');
+              }
             }}
             className="lg:col-span-9 bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]"
           >
@@ -527,13 +535,17 @@ export function AdminSettingsTab({
             onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
-              await onSaveTemplate({
-                ...active,
-                subject: String(f.get('subject') ?? ''),
-                body: String(f.get('body') ?? ''),
-                whatsappBody: String(f.get('whatsappBody') ?? ''),
-              });
-              setStatusMsg(`Saved template "${active.name}".`);
+              try {
+                await onSaveTemplate({
+                  ...active,
+                  subject: String(f.get('subject') ?? ''),
+                  body: String(f.get('body') ?? ''),
+                  whatsappBody: String(f.get('whatsappBody') ?? ''),
+                });
+                setStatusMsg(`Saved template "${active.name}".`);
+              } catch (err) {
+                setStatusMsg(err instanceof Error ? err.message : 'Could not save the template.');
+              }
             }}
             className="lg:col-span-8 bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]"
           >
