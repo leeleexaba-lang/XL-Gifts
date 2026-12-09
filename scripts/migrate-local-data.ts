@@ -5,12 +5,12 @@
  * Safety contract:
  *  - A timestamped backup is written before anything else happens.
  *  - Dry-run by default: nothing is written unless `--apply` is passed.
- *  - Existing documents are never overwritten; conflicts are reported.
- *  - Nothing is ever deleted, from the JSON file or the database.
+ *  - Existing documents/files are never overwritten; conflicts are reported.
+ *  - Nothing is ever deleted, from the JSON file, the database or the uploads.
  *
  * Usage:
  *   npm run migrate:dry     # inspect what would be written
- *   npm run migrate:apply   # write missing documents
+ *   npm run migrate:apply   # write missing documents and copy proof files
  */
 import 'dotenv/config';
 import crypto from 'node:crypto';
@@ -19,11 +19,16 @@ import path from 'node:path';
 import { DATA_DIR } from '../server/config.ts';
 import { createStore, legacyStatePath } from '../server/store/index.ts';
 import { cleanData } from '../server/store/clean.ts';
+import { createFileStorage } from '../server/fileStorage.ts';
 import { OrderService } from '../server/services/orders.ts';
 
 const apply = process.argv.includes('--apply');
 
 type LegacyState = Record<string, any>;
+type Planned = { path: string; data: Record<string, unknown> };
+
+const LEGACY_PROOFS_DIR = path.join(DATA_DIR, 'uploads', 'proofs');
+const SAFE_PROOF_FILE = /^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|pdf)$/i;
 
 function backup(file: string): string {
   const dir = path.join(DATA_DIR, 'backups');
@@ -36,6 +41,37 @@ function backup(file: string): string {
 
 function entries<T>(value: T[] | undefined): T[] {
   return Array.isArray(value) ? value : [];
+}
+
+function countOf(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function idOf(value: unknown, fallback: string): string {
+  const id = typeof value === 'string' ? value.trim() : '';
+  return id || fallback;
+}
+
+function mimeFromExtension(fileId: string): string {
+  switch (path.extname(fileId).toLowerCase()) {
+    case '.pdf':
+      return 'application/pdf';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
+    default:
+      return 'image/png';
+  }
+}
+
+function legacyProofStat(fileId: string) {
+  try {
+    return fs.statSync(path.join(LEGACY_PROOFS_DIR, fileId));
+  } catch {
+    return null;
+  }
 }
 
 async function main() {
@@ -57,7 +93,7 @@ async function main() {
     );
   }
 
-  const plan: Array<{ path: string; data: Record<string, unknown> }> = [];
+  const plan: Planned[] = [];
 
   for (const dept of entries<any>(legacy.departments)) {
     if (dept?.id) plan.push({ path: `departments/${dept.id}`, data: dept });
@@ -86,12 +122,102 @@ async function main() {
       plan.push({ path: `storeConfig/${name}`, data: value });
     }
   }
-  for (const order of entries<any>(legacy.orders)) {
-    if (order?.id) plan.push({ path: `orders/${order.id}`, data: order });
+
+  // Orders: the current service stores proofs, payments and audit entries in
+  // subcollections and keeps only counters on the order document. Split the
+  // legacy inline arrays accordingly so migrated history stays visible.
+  const legacyOrders = entries<any>(legacy.orders);
+  const ordersById = new Map<string, any>();
+  const ordersByNumber = new Map<string, any>();
+  for (const order of legacyOrders) {
+    if (!order?.id) continue;
+    ordersById.set(String(order.id), order);
+    if (order.orderNumber) ordersByNumber.set(String(order.orderNumber), order);
+
+    const { proofs = [], payments = [], auditLogs = [], ...rest } = order;
+    plan.push({
+      path: `orders/${order.id}`,
+      data: { ...rest, proofCount: countOf(proofs), paymentCount: countOf(payments) },
+    });
+
+    entries<any>(proofs).forEach((proof, index) => {
+      if (!proof || typeof proof !== 'object') return;
+      plan.push({
+        path: `orders/${order.id}/proofs/${idOf(proof.id, `proof_${index}`)}`,
+        data: proof,
+      });
+    });
+    entries<any>(payments).forEach((payment, index) => {
+      if (!payment || typeof payment !== 'object') return;
+      plan.push({
+        path: `orders/${order.id}/payments/${idOf(payment.id, `payment_${index}`)}`,
+        data: payment,
+      });
+    });
+    entries<any>(auditLogs).forEach((log, index) => {
+      if (!log || typeof log !== 'object') return;
+      plan.push({
+        path: `orders/${order.id}/auditLogs/${idOf(log.id, `log_${index}`)}`,
+        data: log,
+      });
+    });
   }
+
+  // Public order lookups. Recompute proofCount from the order's proofs so a
+  // stale legacy value does not understate the customer's uploaded documents.
   for (const [hash, lookup] of Object.entries<any>(legacy.lookups ?? {})) {
-    plan.push({ path: `orderLookups/${hash}`, data: lookup });
+    if (!lookup || typeof lookup !== 'object') continue;
+    const order = ordersByNumber.get(String(lookup.orderNumber ?? ''));
+    plan.push({
+      path: `orderLookups/${hash}`,
+      data: {
+        ...lookup,
+        proofCount: countOf(order?.proofs) || Number(lookup.proofCount) || 0,
+      },
+    });
   }
+
+  // Upload metadata. The current API reads `uploads/{fileId}` to authorise and
+  // describe a proof download; legacy data stores the same information under
+  // `proofAccess`.
+  const proofsByFileId = new Map<string, any>();
+  for (const order of legacyOrders) {
+    for (const proof of entries<any>(order?.proofs)) {
+      if (proof?.fileId) proofsByFileId.set(String(proof.fileId), proof);
+    }
+  }
+  const proofAccess = (legacy.proofAccess ?? {}) as Record<string, any>;
+
+  for (const fileId of new Set([...Object.keys(proofAccess), ...proofsByFileId.keys()])) {
+    const meta = proofAccess[fileId] ?? {};
+    const proof = proofsByFileId.get(fileId) ?? {};
+    const order =
+      ordersById.get(String(proof.orderId ?? '')) ??
+      ordersByNumber.get(String(meta.orderNumber ?? '')) ??
+      legacyOrders.find((entry) => String(entry.lookupHash) === String(meta.lookupHash ?? ''));
+    const stat = legacyProofStat(fileId);
+
+    plan.push({
+      path: `uploads/${fileId}`,
+      data: {
+        fileId,
+        orderNumber: meta.orderNumber ?? order?.orderNumber,
+        orderId: order?.id,
+        lookupHash: meta.lookupHash ?? proof.lookupHash ?? order?.lookupHash,
+        trackingCodeHash: meta.trackingCodeHash ?? order?.trackingCodeHash,
+        mimeType: meta.mimeType ?? proof.mimeType ?? mimeFromExtension(fileId),
+        fileName: meta.fileName ?? proof.fileName ?? fileId,
+        sizeBytes: meta.sizeBytes ?? proof.sizeBytes ?? stat?.size ?? 0,
+        kind: meta.kind ?? proof.kind ?? 'deposit',
+        uploadedAtIso:
+          meta.uploadedAtIso ??
+          proof.uploadedAtIso ??
+          stat?.mtime.toISOString() ??
+          new Date().toISOString(),
+      },
+    });
+  }
+
   for (const quote of entries<any>(legacy.quoteRequests)) {
     if (quote?.id) plan.push({ path: `quoteRequests/${quote.id}`, data: quote });
   }
@@ -108,11 +234,19 @@ async function main() {
   for (const [key, value] of Object.entries<any>(legacy.idempotencyMap ?? {})) {
     plan.push({ path: `orderIdempotency/${key}`, data: value });
   }
+  for (const key of entries<string>(legacy.paymentIdempotencySet)) {
+    if (typeof key === 'string' && key.trim()) {
+      plan.push({
+        path: `paymentIdempotency/${key.trim()}`,
+        data: { legacy: true, importedAtIso: new Date().toISOString() },
+      });
+    }
+  }
 
   // Order references: every existing number must be recorded as taken, and the
   // counter raised to the highest number in use.
   let highest = 0;
-  for (const order of entries<any>(legacy.orders)) {
+  for (const order of legacyOrders) {
     const match = /^XL-([0-9]{6})$/.exec(String(order?.orderNumber ?? ''));
     if (match) highest = Math.max(highest, Number(match[1]));
   }
@@ -136,6 +270,39 @@ async function main() {
     }
   }
 
+  // Copy legacy proof files into the configured file storage. The metadata
+  // documents above are useless without the bytes they point at.
+  const files = createFileStorage(backend);
+  console.log(`Upload target: ${files.backend}${files.bucket ? ` (${files.bucket})` : ''}`);
+  let filesCopied = 0;
+  let filesSkipped = 0;
+  let filesMissing = 0;
+  for (const fileId of new Set([...Object.keys(proofAccess), ...proofsByFileId.keys()])) {
+    if (!SAFE_PROOF_FILE.test(fileId)) {
+      console.warn(`skip   uploads/proofs/${fileId} (unsafe file name)`);
+      filesSkipped += 1;
+      continue;
+    }
+    const sourceFile = path.join(LEGACY_PROOFS_DIR, fileId);
+    if (!fs.existsSync(sourceFile)) {
+      console.warn(`missing uploads/proofs/${fileId} (metadata exists, no file to copy)`);
+      filesMissing += 1;
+      continue;
+    }
+    if (await files.exists('proofs', fileId)) {
+      filesSkipped += 1;
+      continue;
+    }
+    if (apply) {
+      await files.save('proofs', fileId, fs.readFileSync(sourceFile), mimeFromExtension(fileId));
+      filesCopied += 1;
+      console.log(`file   uploads/proofs/${fileId}`);
+    } else {
+      filesCopied += 1;
+      console.log(`plan   uploads/proofs/${fileId}`);
+    }
+  }
+
   if (apply) {
     // Reconcile the counter with the orders actually present, never lowering it.
     const reconciled = await new OrderService(store).ensureOrderCounter();
@@ -145,10 +312,23 @@ async function main() {
   console.log(
     `\n${apply ? 'Migrated' : 'Would migrate'} ${apply ? created : plan.length - skipped} document(s); ${skipped} already existed and were left untouched.`,
   );
+  console.log(
+    `${apply ? 'Copied' : 'Would copy'} ${filesCopied} proof file(s); ${filesSkipped} already present, ${filesMissing} missing on disk.`,
+  );
   console.log(`Backup retained at ${backupPath}. Legacy JSON was not modified or deleted.`);
 }
 
-main().catch((error) => {
-  console.error('Migration failed:', error);
+main().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/credentials/i.test(message)) {
+    console.error(
+      'Migration needs Firestore read/write access. Set FIREBASE_SERVICE_ACCOUNT_PATH or\n' +
+        'FIREBASE_SERVICE_ACCOUNT_JSON, or run on a machine with Google application default\n' +
+        'credentials. Use STORE_BACKEND=local to rehearse against the file-backed dev store.',
+    );
+    console.error(`Details: ${message}`);
+  } else {
+    console.error('Migration failed:', error);
+  }
   process.exitCode = 1;
 });
