@@ -91,10 +91,14 @@ function orderNumberFor(sequence: number): string {
 
 function orderToDoc(order: OrderRecord): Record<string, unknown> {
   const { proofs, payments, auditLogs, trackingCodePlain: _plain, ...rest } = order;
+  // Proofs and payments live in subcollections, so an order read directly from
+  // the store has no hydrated arrays. Only recompute the counters when those
+  // arrays are present; otherwise preserve the stored values so a status or
+  // payment write never resets the customer's proof history.
   return cleanData({
     ...rest,
-    proofCount: proofs?.length ?? 0,
-    paymentCount: payments?.length ?? 0,
+    ...(proofs ? { proofCount: proofs.length } : {}),
+    ...(payments ? { paymentCount: payments.length } : {}),
   });
 }
 
@@ -131,7 +135,9 @@ export function buildLookupRecord(order: OrderRecord) {
     estimatedCompletion: order.estimatedCompletion || undefined,
     publicNote: order.publicNote || undefined,
     balanceRequestedAt: order.balanceRequestedAt || undefined,
-    proofCount: order.proofs?.length ?? 0,
+    proofCount: Array.isArray(order.proofs)
+      ? order.proofs.length
+      : numberOrZero((order as unknown as Record<string, unknown>).proofCount),
     orderDateIso: order.createdAtIso,
     updatedAtIso: order.updatedAtIso,
   };
@@ -578,7 +584,8 @@ export class OrderService {
         }),
       );
 
-      const lookup = buildLookupRecord({ ...updated, proofs: [{ ...proof }] });
+      const lookupSource: OrderRecord & { proofCount: number } = { ...updated, proofCount };
+      const lookup = buildLookupRecord(lookupSource);
       tx.set(`orderLookups/${order.lookupHash}`, cleanData(lookup));
       if (order.trackingCodeHash) {
         tx.set(`orderLookups/${order.trackingCodeHash}`, cleanData(lookup));
@@ -758,8 +765,9 @@ export class OrderService {
       };
 
       const auditId = `log_${crypto.randomBytes(5).toString('hex')}`;
+      const paymentCount = numberOrZero((order as unknown as Record<string, unknown>).paymentCount) + 1;
       tx.set(`orders/${orderId}/payments/${payment.id}`, cleanData(payment));
-      tx.set(`orders/${orderId}`, orderToDoc(updated));
+      tx.set(`orders/${orderId}`, cleanData({ ...orderToDoc(updated), paymentCount }));
       tx.set(
         `orders/${orderId}/auditLogs/${auditId}`,
         cleanData({
@@ -799,7 +807,7 @@ export class OrderService {
         );
       }
 
-      const lookup = buildLookupRecord({ ...updated, proofs: order.proofs });
+      const lookup = buildLookupRecord(updated);
       tx.set(`orderLookups/${order.lookupHash}`, cleanData(lookup));
       if (order.trackingCodeHash) {
         tx.set(`orderLookups/${order.trackingCodeHash}`, cleanData(lookup));

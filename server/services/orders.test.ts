@@ -174,3 +174,54 @@ test('an order with an outstanding balance cannot be marked Paid in Full', async
     (error: unknown) => error instanceof StoreError && error.status === 400,
   );
 });
+
+test('proof count survives proof, payment and status writes', async () => {
+  const { orders, base } = await fixture();
+  const created = await orders.createOrder(base());
+  const orderId = created.order.id;
+
+  const makeProof = (id: string) => ({
+    id,
+    orderId,
+    fileId: `${id}.png`,
+    fileName: `${id}.png`,
+    mimeType: 'image/png' as const,
+    sizeBytes: 10,
+    kind: 'deposit' as const,
+    lookupHash: created.order.lookupHash,
+    uploadedAtIso: new Date().toISOString(),
+  });
+
+  await orders.addProof({
+    orderNumber: created.order.orderNumber,
+    lookupHash: created.order.lookupHash,
+    proof: makeProof('prf_one'),
+  });
+  await orders.addProof({
+    orderNumber: created.order.orderNumber,
+    lookupHash: created.order.lookupHash,
+    proof: makeProof('prf_two'),
+  });
+
+  const afterProofs = await orders.trackOrder(
+    created.order.orderNumber,
+    'customer@example.co.za',
+  );
+  assert.equal(afterProofs?.lookup.proofCount, 2);
+
+  // Recording a payment must not reset the customer-visible proof count.
+  await orders.recordPayment(orderId, { type: 'deposit', amount: 10 }, 'owner@xlmedia.co.za');
+  const afterPayment = await orders.trackOrder(
+    created.order.orderNumber,
+    'customer@example.co.za',
+  );
+  assert.equal(afterPayment?.lookup.proofCount, 2);
+
+  // Nor should an unrelated status/notes update.
+  await orders.updateOrder(orderId, { publicNote: 'Packed for collection' }, 'owner@xlmedia.co.za');
+  const afterUpdate = await orders.trackOrder(
+    created.order.orderNumber,
+    'customer@example.co.za',
+  );
+  assert.equal(afterUpdate?.lookup.proofCount, 2);
+});

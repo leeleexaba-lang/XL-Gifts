@@ -66,7 +66,9 @@ export class CatalogueService {
 
     const nowIso = new Date().toISOString();
     await this.store.runTransaction(async (tx) => {
-      const check = await tx.get('products/__seed_check__');
+      // Read and write the same sentinel inside the transaction so two
+      // concurrent first-boot instances cannot both seed the catalogue.
+      const check = await tx.get('system/catalogue-seeded');
       if (check) return;
       for (const dept of DEFAULT_DEPARTMENTS) {
         tx.set(`departments/${dept.id}`, cleanData({ ...dept, updatedAt: nowIso }));
