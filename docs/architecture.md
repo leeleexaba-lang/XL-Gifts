@@ -75,4 +75,4 @@ Order detail data is split into subcollections:
 
 - `npm test` — commerce maths, security helpers, admin decisions, order service,
   API routes, and Firestore rules (rules tests skip without the emulator).
-- `npm run test:rules` — Firestore rules against the emulator (requires Java).
+- `npm run test:rules` — Firestore rules against the emulator (requires Java 21+).

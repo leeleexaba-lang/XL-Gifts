@@ -62,7 +62,7 @@ firebase deploy --only firestore:rules,firestore:indexes --project supple-axle-m
 
 ```bash
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run dev
-npm run test:rules     # requires Java 11+
+npm run test:rules     # requires Java 21+
 ```
 
 `npm test` runs the rules suite only when an emulator is available; otherwise it

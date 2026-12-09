@@ -12,13 +12,13 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 /**
  * These tests exercise the deployed rules against the Firestore emulator.
- * The emulator requires Java 11+. When it is not running the suite is skipped
+ * The emulator requires Java 21+. When it is not running the suite is skipped
  * with an explicit message instead of silently passing.
  */
 const emulator = process.env.FIRESTORE_EMULATOR_HOST;
 const skip = emulator
   ? false
-  : 'Firestore emulator not running (set FIRESTORE_EMULATOR_HOST or run `npm run test:rules`). Requires Java 11+.';
+  : 'Firestore emulator not running (set FIRESTORE_EMULATOR_HOST or run `npm run test:rules`). Requires Java 21+.';
 
 let env: RulesTestEnvironment | null = null;
 

@@ -8,7 +8,7 @@ EFT with administrator verification; no card gateway is active.
 
 - Node.js 22+
 - A Firebase project with Firestore and (optionally) Cloud Storage
-- Java 11+ only if you want to run the Firestore rules-emulator tests
+- Java 21+ only if you want to run the Firestore rules-emulator tests
 
 ## Scripts
 
@@ -18,7 +18,7 @@ npm run dev                 # Express API + Vite middleware on http://localhost:
 npm run build               # build the storefront into dist/
 NODE_ENV=production npm start   # serve dist/ + API from Express
 npm test                    # unit and API tests (rules tests skip without an emulator)
-npm run test:rules          # Firestore rules tests via the emulator (needs Java)
+npm run test:rules          # Firestore rules tests via the emulator (needs Java 21+)
 npm run lint                # TypeScript project check
 npm run migrate:dry         # report legacy JSON data that would be migrated
 npm run migrate:apply       # migrate legacy JSON into the configured store
@@ -52,8 +52,13 @@ to a dry run, and never overwrites an existing document or deletes data.
 
 ## Status
 
-This repository has automated coverage for ordering, payment and authorisation
-invariants, and runs against Firestore in production. Live Firestore
-integration, Google sign-in and the rules emulator have **not** been exercised on
-this machine (no service-account credentials and no Java runtime), so deployment
-still requires an end-to-end verification pass in the target project.
+Automated coverage exists for ordering, payment and authorisation invariants.
+The Firestore rules tests pass against the local emulator (8 cases), and a
+`NODE_ENV=production` run served the built storefront and the API with Firestore
+as the store. The production server refuses to start when Firestore credentials
+are missing.
+
+What is **not** verified yet: a live Firebase project (real Firestore data,
+Google sign-in, real service-account credentials), the Cloud Run deployment, and
+the JSON-to-Firestore migration against a real database. Do those on the target
+project before real customer orders are enabled.
