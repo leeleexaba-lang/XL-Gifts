@@ -15,7 +15,6 @@ import {
   validatePersonalisation,
 } from '../utils/commerce';
 import { generateId } from '../utils/crypto';
-import { recordFirestoreQuote } from '../services/storeRepository';
 import { SafeImage } from './SafeImage';
 import { MonogramPreview } from './MonogramPreview';
 import { ProductCard } from './ProductCard';
@@ -224,7 +223,6 @@ export function ProductDetailPage({
       if (!res.ok || !data.quote) {
         throw new Error(data.error || 'Could not submit quotation enquiry.');
       }
-      await recordFirestoreQuote(data.quote);
       setQuoteStatus('done');
       setQuoteMessage(
         'Quotation enquiry recorded. The XL Media store owner will review your requirements and respond directly.',

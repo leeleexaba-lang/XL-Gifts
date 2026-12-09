@@ -1,57 +1,103 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
-const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
-const blueprintPath = path.resolve(process.cwd(), 'firebase-blueprint.json');
-const rules = fs.readFileSync(rulesPath, 'utf8');
-const blueprint = JSON.parse(fs.readFileSync(blueprintPath, 'utf8'));
+/**
+ * These tests exercise the deployed rules against the Firestore emulator.
+ * The emulator requires Java 11+. When it is not running the suite is skipped
+ * with an explicit message instead of silently passing.
+ */
+const emulator = process.env.FIRESTORE_EMULATOR_HOST;
+const skip = emulator
+  ? false
+  : 'Firestore emulator not running (set FIRESTORE_EMULATOR_HOST or run `npm run test:rules`). Requires Java 11+.';
 
-test('firestore.rules declares rules_version 2 and default-deny catch-all first', () => {
+let env: RulesTestEnvironment | null = null;
+
+before(async () => {
+  if (!emulator) return;
+  const [host, port] = emulator.split(':');
+  env = await initializeTestEnvironment({
+    projectId: 'xl-media-rules-test',
+    firestore: {
+      rules: fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8'),
+      host,
+      port: Number(port),
+    },
+  });
+});
+
+after(async () => {
+  await env?.cleanup();
+});
+
+function dbFor(uid?: string) {
+  assert.ok(env);
+  return uid ? env.authenticatedContext(uid).firestore() : env.unauthenticatedContext().firestore();
+}
+
+test('rules file is present and versioned', { skip }, () => {
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   assert.match(rules, /^rules_version = '2';/);
-  const catchAllIdx = rules.indexOf('match /{document=**}');
-  const firstCollectionIdx = rules.indexOf('match /admins/{uid}');
-  assert.ok(catchAllIdx > 0 && catchAllIdx < firstCollectionIdx, 'Default deny catch-all must appear first');
-  assert.match(rules, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/);
+  assert.match(rules, /allow read, write: if false;/);
 });
 
-test('every collection in firebase-blueprint.json has an explicit match block in firestore.rules', () => {
-  const paths = Object.keys(blueprint.firestore);
-  for (const colPath of paths) {
-    const leaf = colPath.split('/').slice(-2).join('/');
-    assert.ok(rules.includes(`match /${leaf}`), `Missing match block for ${colPath}`);
-  }
+test('public catalogue is readable by anyone', { skip }, async () => {
+  const db = dbFor();
+  await assertSucceeds(getDoc(doc(db, 'products/prod-1')));
+  await assertSucceeds(getDoc(doc(db, 'departments/dept-1')));
 });
 
-test('email spoofing protection enforces email_verified == true for admin access', () => {
-  assert.match(rules, /function isVerifiedUser\(\)\s*\{\s*return isSignedIn\(\) && request\.auth\.token\.email_verified == true;\s*\}/);
-  assert.match(rules, /function isBootstrappedAdmin\(\)\s*\{\s*return isVerifiedUser\(\)/);
+test('clients cannot write the catalogue', { skip }, async () => {
+  const db = dbFor();
+  await assertFails(setDoc(doc(db, 'products/prod-1'), { name: 'tampered' }));
+  const admin = dbFor('admin-uid');
+  await assertFails(setDoc(doc(admin, 'products/prod-1'), { name: 'tampered' }));
 });
 
-test('PII & supplier cost isolation restricts reads on orders, productCosts, suppliers, emailTemplates', () => {
-  assert.match(rules, /match \/orders\/\{orderId\}[\s\S]*?allow get, delete: if isValidId\(orderId\) && isAdmin\(\);[\s\S]*?allow list: if isAdmin\(\);/);
-  assert.match(rules, /match \/productCosts\/\{productId\}[\s\S]*?allow list: if isAdmin\(\);/);
-  assert.match(rules, /match \/suppliers\/\{supplierId\}[\s\S]*?allow list: if isAdmin\(\);/);
-  assert.match(rules, /match \/orderLookups\/\{lookupHash\}[\s\S]*?allow list: if isAdmin\(\);/);
+test('orders and order lookups are unreadable and un-writable by clients', { skip }, async () => {
+  const guest = dbFor();
+  await assertFails(getDoc(doc(guest, 'orders/ord_1')));
+  await assertFails(setDoc(doc(guest, 'orders/ord_1'), { orderNumber: 'XL-999999' }));
+
+  const signedIn = dbFor('user-1');
+  await assertFails(getDoc(doc(signedIn, 'orders/ord_1')));
+  await assertFails(getDoc(doc(signedIn, 'orderLookups/abc')));
 });
 
-test('guest order creation locks status to Awaiting Deposit and blocks auto-confirmed EFT payments', () => {
-  assert.match(rules, /incoming\(\)\.status == 'Awaiting Deposit'/);
-  assert.match(rules, /incoming\(\)\.amountPaid == 0/);
-  assert.match(rules, /incoming\(\)\.paymentVerified == false/);
-  assert.match(rules, /incoming\(\)\.balanceRemaining == incoming\(\)\.total/);
+test('order numbering internals cannot be touched by clients', { skip }, async () => {
+  const db = dbFor('user-1');
+  await assertFails(setDoc(doc(db, 'counters/orders'), { value: 1 }));
+  await assertFails(setDoc(doc(db, 'orderNumbers/XL-000001'), { orderId: 'x' }));
+  await assertFails(setDoc(doc(db, 'orderIdempotency/key'), { orderId: 'x' }));
 });
 
-test('guest proof transitions cannot jump to Deposit Confirmed or Paid in Full', () => {
-  const fnMatch = rules.match(/function isGuestOrderProofTransition\(\)[\s\S]*?\n    \}/);
-  assert.ok(fnMatch, 'Missing isGuestOrderProofTransition');
-  assert.ok(!fnMatch[0].includes('Deposit Confirmed'));
-  assert.ok(!fnMatch[0].includes('Paid in Full'));
-  assert.ok(fnMatch[0].includes('Awaiting Deposit Verification'));
-  assert.ok(fnMatch[0].includes('Balance Verification'));
+test('a client cannot grant itself administrator access', { skip }, async () => {
+  const db = dbFor('attacker');
+  await assertFails(setDoc(doc(db, 'admins/attacker'), { role: 'admin' }));
+  await assertFails(getDoc(doc(db, 'admins/attacker')));
 });
 
-test('audit logs are strictly immutable (no update or delete)', () => {
-  assert.match(rules, /match \/auditLogs\/\{logId\}[\s\S]*?allow update, delete: if false;/);
+test('private configuration, costs, uploads and audit logs stay server-only', { skip }, async () => {
+  const db = dbFor('user-1');
+  await assertFails(getDoc(doc(db, 'storeConfig/integrations')));
+  await assertFails(getDoc(doc(db, 'productCosts/prod-1')));
+  await assertFails(getDoc(doc(db, 'suppliers/sup-1')));
+  await assertFails(getDoc(doc(db, 'uploads/pop_1.png')));
+  await assertFails(getDoc(doc(db, 'auditLogs/log_1')));
+  await assertFails(setDoc(doc(db, 'auditLogs/log_1'), { action: 'forged' }));
+});
+
+test('public storefront settings remain readable', { skip }, async () => {
+  const db = dbFor();
+  await assertSucceeds(getDoc(doc(db, 'storeConfig/public')));
+  await assertSucceeds(getDoc(doc(db, 'storeConfig/banking')));
 });

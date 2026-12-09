@@ -29,17 +29,6 @@ import {
 } from '../../types/domain';
 import { computeOrderMetrics, formatZar } from '../../utils/commerce';
 import { auth } from '../../services/firebase';
-import {
-  deleteProductFromFirestore,
-  saveDepartmentToFirestore,
-  saveEmailTemplateToFirestore,
-  saveFirestorePaymentAndOrder,
-  saveLegalPageToFirestore,
-  saveProductToFirestore,
-  saveSettingsToFirestore,
-  saveSupplierToFirestore,
-  seedCatalogueToFirestore,
-} from '../../services/storeRepository';
 import { AdminAuthGate } from './AdminAuthGate';
 import { AdminOrdersTab } from './AdminOrdersTab';
 import { AdminCatalogTab } from './AdminCatalogTab';
@@ -59,7 +48,6 @@ type AdminTab =
 
 interface AdminDashboardProps {
   firebaseUser: User | null;
-  firebaseIsAdmin: boolean;
   adminToken: string | null;
   adminActor: string | null;
   onSetAdminSession: (token: string | null, actor: string | null) => void;
@@ -90,7 +78,6 @@ interface AdminStatePayload {
 
 export function AdminDashboard({
   firebaseUser,
-  firebaseIsAdmin,
   adminToken,
   adminActor,
   onSetAdminSession,
@@ -107,16 +94,21 @@ export function AdminDashboard({
     setLoading(true);
     setError('');
     try {
+      // Firebase ID tokens expire after an hour; always send a fresh one.
+      const token = auth.currentUser ? await auth.currentUser.getIdToken() : adminToken;
       const res = await fetch('/api/admin/state', {
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         onSetAdminSession(null, null);
         return;
       }
       if (!res.ok) throw new Error('Unable to load administrator data.');
       const payload = (await res.json()) as AdminStatePayload;
       setData(payload);
+      if (auth.currentUser && token !== adminToken) {
+        onSetAdminSession(token, auth.currentUser.email ?? 'admin');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard.');
     } finally {
@@ -134,7 +126,6 @@ export function AdminDashboard({
     return (
       <AdminAuthGate
         firebaseUser={firebaseUser}
-        firebaseIsAdmin={firebaseIsAdmin}
         onServerAuthenticated={(token, actor) => onSetAdminSession(token, actor)}
         onBackToStore={onBackToStore}
       />
@@ -142,10 +133,8 @@ export function AdminDashboard({
   }
 
   const handleLogout = async () => {
-    await fetch('/api/admin/auth/logout', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-    }).catch(() => {});
+    // Administrator sessions are Firebase ID tokens; signing out of Firebase
+    // ends the session everywhere.
     if (firebaseUser) await signOut(auth).catch(() => {});
     onSetAdminSession(null, null);
   };
@@ -247,9 +236,7 @@ export function AdminDashboard({
 
         <div className="p-4 border-t border-white/15 text-[12px] space-y-2 hidden lg:block">
           <p className="text-white/60 truncate">Signed in: {adminActor}</p>
-          <p className="text-[11px] text-[#C6AB74]">
-            {firebaseIsAdmin ? 'Cloud Firestore synced' : 'Server session active'}
-          </p>
+          <p className="text-[11px] text-[#C6AB74]">Verified administrator session</p>
           <button
             type="button"
             onClick={() => void handleLogout()}
@@ -409,7 +396,6 @@ export function AdminDashboard({
                     });
                     const body = (await res.json()) as { order?: OrderRecord; error?: string };
                     if (!res.ok || !body.order) throw new Error(body.error || 'Update failed.');
-                    if (firebaseIsAdmin) await saveFirestorePaymentAndOrder(body.order);
                     await fetchAdminState();
                   }}
                   onRecordPayment={async (orderId, payload) => {
@@ -427,9 +413,6 @@ export function AdminDashboard({
                       error?: string;
                     };
                     if (!res.ok || !body.order) throw new Error(body.error || 'Payment failed.');
-                    if (firebaseIsAdmin) {
-                      await saveFirestorePaymentAndOrder(body.order, body.payment);
-                    }
                     await fetchAdminState();
                     await onRefreshPublicStore();
                     return body.payment;
@@ -512,7 +495,6 @@ export function AdminDashboard({
                       headers: authHeaders,
                       body: JSON.stringify({ product, cost }),
                     });
-                    if (firebaseIsAdmin) await saveProductToFirestore(product, cost);
                     await fetchAdminState();
                     await onRefreshPublicStore();
                   }}
@@ -521,7 +503,6 @@ export function AdminDashboard({
                       method: 'DELETE',
                       headers: authHeaders,
                     });
-                    if (firebaseIsAdmin) await deleteProductFromFirestore(productId);
                     await fetchAdminState();
                     await onRefreshPublicStore();
                   }}
@@ -531,7 +512,6 @@ export function AdminDashboard({
                       headers: authHeaders,
                       body: JSON.stringify(dept),
                     });
-                    if (firebaseIsAdmin) await saveDepartmentToFirestore(dept);
                     await fetchAdminState();
                     await onRefreshPublicStore();
                   }}
@@ -549,7 +529,6 @@ export function AdminDashboard({
                       headers: authHeaders,
                       body: JSON.stringify(sup),
                     });
-                    if (firebaseIsAdmin) await saveSupplierToFirestore(sup);
                     await fetchAdminState();
                   }}
                   onDeleteSupplier={async (supId) => {
@@ -575,7 +554,6 @@ export function AdminDashboard({
                   emailTemplates={data.emailTemplates}
                   products={data.products}
                   adminToken={adminToken}
-                  firebaseIsAdmin={firebaseIsAdmin}
                   envStatus={data.envStatus}
                   onSaveSettings={async (pub, bank, integ) => {
                     await adminRequest('/api/admin/settings', {
@@ -587,7 +565,6 @@ export function AdminDashboard({
                         integrationsConfig: integ,
                       }),
                     });
-                    if (firebaseIsAdmin) await saveSettingsToFirestore(pub, bank, integ);
                     await fetchAdminState();
                     await onRefreshPublicStore();
                   }}
@@ -597,7 +574,6 @@ export function AdminDashboard({
                       headers: authHeaders,
                       body: JSON.stringify(page),
                     });
-                    if (firebaseIsAdmin) await saveLegalPageToFirestore(page);
                     await fetchAdminState();
                     await onRefreshPublicStore();
                   }}
@@ -607,7 +583,6 @@ export function AdminDashboard({
                       headers: authHeaders,
                       body: JSON.stringify(tpl),
                     });
-                    if (firebaseIsAdmin) await saveEmailTemplateToFirestore(tpl);
                     await fetchAdminState();
                   }}
                   onBulkInventoryUpdate={async (updates) => {
@@ -620,9 +595,6 @@ export function AdminDashboard({
                     await fetchAdminState();
                     await onRefreshPublicStore();
                     return body.updatedCount ?? 0;
-                  }}
-                  onSeedFirestore={async () => {
-                    await seedCatalogueToFirestore();
                   }}
                 />
               )}

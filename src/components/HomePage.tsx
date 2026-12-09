@@ -4,7 +4,6 @@ import { AppRoute, Department, Product, PublicStoreConfig } from '../types/domai
 import { STORE_IMAGES } from '../constants/images';
 import { isValidEmail } from '../utils/commerce';
 import { generateId } from '../utils/crypto';
-import { recordFirestoreNewsletter } from '../services/storeRepository';
 import { SafeImage } from './SafeImage';
 import { ProductCard } from './ProductCard';
 
@@ -60,7 +59,6 @@ export function HomePage({ config, departments, products, onNavigate }: HomePage
         const err = (await res.json()) as { error?: string };
         throw new Error(err.error || 'Could not subscribe right now.');
       }
-      await recordFirestoreNewsletter(generateId('sub'), email);
       setNewsletterState('done');
       setNewsletterMsg('Thank you — your email has been saved for seasonal releases.');
       setEmail('');

@@ -9,7 +9,6 @@ import {
   PublicStoreConfig,
 } from '../types/domain';
 import { formatZar } from '../utils/commerce';
-import { syncProofToFirestore } from '../services/storeRepository';
 
 interface OrderConfirmationPageProps {
   order: OrderRecord;
@@ -105,9 +104,6 @@ export function OrderConfirmationPage({
       }
 
       const nextStatus: OrderStatus = data.orderStatus || 'Awaiting Deposit Verification';
-      if (data.proof) {
-        await syncProofToFirestore(data.proof, nextStatus);
-      }
       onStatusUpdated(nextStatus, data.proof);
       setFile(null);
       if (fileInputRef.current) {
@@ -158,7 +154,13 @@ export function OrderConfirmationPage({
       `Delivery: ${formatZar(order.deliveryFee)}`,
       `Total Order Value: ${formatZar(order.total)}`,
       `Required EFT Deposit Now: ${formatZar(order.depositRequired)}`,
-      `Outstanding Balance (when ready): ${formatZar(order.balanceRemaining)}`,
+      `Outstanding Balance (when ready): ${formatZar(
+        // Until the required deposit is settled, the amount payable when the order
+        // is ready is the total minus the deposit — not the full outstanding total.
+        order.amountPaid === 0
+          ? Math.max(0, order.total - order.depositRequired)
+          : order.balanceRemaining,
+      )}`,
       ``,
       `EFT BANKING INSTRUCTIONS`,
       `Bank: ${banking.bankName}`,

@@ -5,7 +5,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
 import {
   AppRoute,
   BankingConfig,
@@ -25,7 +24,7 @@ import {
   DEFAULT_PRODUCTS,
   DEFAULT_PUBLIC_CONFIG,
 } from './data/seedData';
-import { BOOTSTRAPPED_ADMIN_EMAIL, auth, db } from './services/firebase';
+import { auth } from './services/firebase';
 import { loadPublicStorefront } from './services/storeRepository';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
@@ -133,7 +132,6 @@ export default function App() {
 
   // Auth states (Admin Bearer token kept strictly in React memory — NEVER localStorage!)
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [firebaseIsAdmin, setFirebaseIsAdmin] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminActor, setAdminActor] = useState<string | null>(null);
 
@@ -168,21 +166,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    // Administrator authorisation is decided by the API, never by the browser.
+    // Here we only track the signed-in Firebase user.
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
-      if (!user || !user.emailVerified) {
-        setFirebaseIsAdmin(false);
-        return;
-      }
-      if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
-        setFirebaseIsAdmin(true);
-        return;
-      }
-      try {
-        const snap = await getDoc(doc(db, 'admins', user.uid));
-        setFirebaseIsAdmin(snap.exists());
-      } catch {
-        setFirebaseIsAdmin(false);
+      if (!user) {
+        setAdminToken(null);
+        setAdminActor(null);
       }
     });
     return unsubscribe;
@@ -305,7 +295,6 @@ export default function App() {
       <ErrorBoundary>
         <AdminDashboard
           firebaseUser={firebaseUser}
-          firebaseIsAdmin={firebaseIsAdmin}
           adminToken={adminToken}
           adminActor={adminActor}
           onSetAdminSession={(t, a) => {

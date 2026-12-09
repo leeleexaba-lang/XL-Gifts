@@ -15,7 +15,6 @@ import {
   isValidPhone,
 } from '../utils/commerce';
 import { generateId } from '../utils/crypto';
-import { syncOrderToFirestore } from '../services/storeRepository';
 import { SafeImage } from './SafeImage';
 
 interface CheckoutPageProps {
@@ -148,9 +147,6 @@ export function CheckoutPage({
       if (!res.ok || !payload.order || !payload.banking) {
         throw new Error(payload.error || 'Could not place order. Please review your details.');
       }
-
-      // Mirror validated guest order atomically into Cloud Firestore
-      await syncOrderToFirestore(payload.order);
 
       // Rotate key for any subsequent separate order
       idempotencyKeyRef.current = generateId('idem');

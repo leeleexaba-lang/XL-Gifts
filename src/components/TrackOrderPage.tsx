@@ -12,7 +12,6 @@ import {
   formatZar,
   isOrderNumberFormat,
 } from '../utils/commerce';
-import { lookupOrderInFirestore, syncProofToFirestore } from '../services/storeRepository';
 
 interface TrackOrderPageProps {
   initialOrderNumber?: string;
@@ -85,18 +84,6 @@ export function TrackOrderPage({
           banking: BankingConfig;
         };
         setResult(data);
-        return;
-      }
-
-      // Secondary lookup directly in Cloud Firestore non-enumerable `orderLookups/{sha256}`
-      const cloud = await lookupOrderInFirestore(cleanOrder, cleanVerifier);
-      if (cloud) {
-        setResult({
-          lookup: cloud.lookup,
-          lookupHash: cloud.lookupHash,
-          proofs: [],
-          banking: defaultBanking,
-        });
         return;
       }
 
@@ -179,9 +166,6 @@ export function TrackOrderPage({
       const nextStatus: OrderStatus =
         data.orderStatus ||
         (kind === 'balance' ? 'Balance Verification' : 'Awaiting Deposit Verification');
-      if (data.proof) {
-        await syncProofToFirestore(data.proof, nextStatus);
-      }
 
       setResult((prev) =>
         prev

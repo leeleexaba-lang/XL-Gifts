@@ -20,7 +20,6 @@ interface AdminSettingsTabProps {
   emailTemplates: EmailTemplate[];
   products: Product[];
   adminToken: string;
-  firebaseIsAdmin: boolean;
   envStatus?: {
     emailConfigured: boolean;
     whatsappConfigured: boolean;
@@ -37,7 +36,6 @@ interface AdminSettingsTabProps {
   onBulkInventoryUpdate: (
     updates: Array<{ sku: string; stockQuantity: number; lowStockThreshold?: number; price?: number }>,
   ) => Promise<number>;
-  onSeedFirestore: () => Promise<void>;
 }
 
 export function AdminSettingsTab({
@@ -49,13 +47,11 @@ export function AdminSettingsTab({
   emailTemplates,
   products,
   adminToken,
-  firebaseIsAdmin,
   envStatus,
   onSaveSettings,
   onSaveLegal,
   onSaveTemplate,
   onBulkInventoryUpdate,
-  onSeedFirestore,
 }: AdminSettingsTabProps) {
   const [pub, setPub] = useState(publicConfig);
   const [bank, setBank] = useState(bankingConfig);
@@ -726,31 +722,11 @@ export function AdminSettingsTab({
             </p>
           </div>
         </div>
-        <div className="pt-2 border-t border-[#ECEEF1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="pt-2 border-t border-[#ECEEF1]">
           <p className="text-[12px] text-slate-600">
-            {firebaseIsAdmin
-              ? 'Google Admin verified — push starter/current catalogue and settings directly to Cloud Firestore.'
-              : 'Sign in with your verified Google Admin account to run direct Cloud Firestore batch sync.'}
+            Catalogue, legal pages, templates and store configuration are stored in the authoritative
+            server database; saving any panel above writes directly to it.
           </p>
-          <button
-            type="button"
-            disabled={!firebaseIsAdmin || busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await onSeedFirestore();
-                setStatusMsg('Catalogue, legal pages, templates, and store config synced to Cloud Firestore.');
-              } catch (err) {
-                setStatusMsg(err instanceof Error ? err.message : 'Firestore sync failed.');
-              } finally {
-                setBusy(false);
-              }
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 border border-[#17233C] text-[12px] font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <CloudUpload className="w-3.5 h-3.5" />
-            <span>Sync to Firestore</span>
-          </button>
         </div>
       </section>
     </div>

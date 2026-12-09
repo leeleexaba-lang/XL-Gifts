@@ -1,694 +1,106 @@
 rules_version = '2';
 
+// XL Media store — Firestore security rules
+//
+// Persistence model: the browser NEVER writes to Firestore. Every order,
+// payment, catalogue and settings mutation goes through the Express API, which
+// authenticates administrators with a verified Firebase ID token (Admin SDK)
+// and writes with the Admin SDK, bypassing these rules entirely.
+//
+// Therefore all client writes are denied. Only the public storefront catalogue
+// is readable without authentication; orders, lookups, counters, idempotency
+// records, uploads, customers, supplier costs and audit logs are private.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global safety net — deny everything by default
+    // Deny everything that is not explicitly allowed below.
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // -------------------------------------------------------------------------
-    // Global Hardened Primitives
-    // -------------------------------------------------------------------------
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
-
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isValidLookupHash(hash) {
-      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
-    }
-
-    function isBootstrappedAdmin() {
-      return isVerifiedUser() &&
-        request.auth.token.email is string &&
-        request.auth.token.email == 'leeleexaba@gmail.com';
-    }
-
-    function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
-    }
-
-    function isOptString(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
-    }
-
-    function isOptNumber(data, key, minVal, maxVal) {
-      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
-    }
-
-    function isOptBool(data, key) {
-      return !(key in data) || (data[key] is bool);
-    }
-
-    function isOptList(data, key, maxLen) {
-      return !(key in data) || (data[key] is list && data[key].size() <= maxLen);
-    }
-
-    function isValidOrderStatus(status) {
-      return status is string && status in [
-        'Awaiting Deposit',
-        'Awaiting Deposit Verification',
-        'Deposit Confirmed',
-        'Supplier Order Pending',
-        'Ordered from Supplier',
-        'Supplier Processing',
-        'In Transit',
-        'Received by Store',
-        'Ready for Collection/Dispatch',
-        'Balance Due',
-        'Balance Verification',
-        'Paid in Full',
-        'Dispatched',
-        'Completed',
-        'Cancelled',
-        'Refund Pending',
-        'Refunded'
-      ];
-    }
-
-    // -------------------------------------------------------------------------
-    // Entity Validation Blueprints (called on BOTH create and update)
-    // -------------------------------------------------------------------------
-    function isValidDepartment(data) {
-      return data.keys().hasAll(['id', 'slug', 'name', 'description', 'sortOrder', 'active']) &&
-        data.keys().hasOnly([
-          'id', 'slug', 'name', 'description', 'editorialNote', 'heroImage',
-          'subcategories', 'sortOrder', 'active', 'featured', 'updatedAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$') &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-        data.description is string && data.description.size() <= 500 &&
-        isOptString(data, 'editorialNote', 240) &&
-        isOptString(data, 'heroImage', 500) &&
-        isOptList(data, 'subcategories', 25) &&
-        (!('subcategories' in data) || data.subcategories.size() == 0 || data.subcategories[0] is string) &&
-        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
-        data.active is bool &&
-        isOptBool(data, 'featured') &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidProduct(data) {
-      return data.keys().hasAll([
-          'id', 'slug', 'sku', 'name', 'departmentId', 'price',
-          'orderMode', 'personalisationEnabled', 'availability'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'slug', 'sku', 'name', 'departmentId', 'subcategory',
-          'shortDescription', 'description', 'price', 'orderMode', 'depositPercentage',
-          'images', 'colours', 'sizes', 'personalisationEnabled', 'personalisationFields',
-          'leadTimeLabel', 'availability', 'stockQuantity', 'lowStockThreshold',
-          'trackInventory', 'featured', 'bestSeller', 'isSample', 'monogramPreviewStyle',
-          'updatedAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100 && data.slug.matches('^[a-z0-9\\-]+$') &&
-        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 60 &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
-        isValidId(data.departmentId) &&
-        isOptString(data, 'subcategory', 100) &&
-        isOptString(data, 'shortDescription', 320) &&
-        isOptString(data, 'description', 2400) &&
-        data.price is number && data.price >= 0 && data.price <= 500000 &&
-        data.orderMode is string && data.orderMode in ['personalised_preorder', 'standard', 'custom_quote'] &&
-        isOptNumber(data, 'depositPercentage', 0, 100) &&
-        isOptList(data, 'images', 10) &&
-        (!('images' in data) || data.images.size() == 0 || data.images[0] is string) &&
-        isOptList(data, 'colours', 20) &&
-        (!('colours' in data) || data.colours.size() == 0 || data.colours[0] is map) &&
-        isOptList(data, 'sizes', 20) &&
-        (!('sizes' in data) || data.sizes.size() == 0 || data.sizes[0] is string) &&
-        data.personalisationEnabled is bool &&
-        isOptList(data, 'personalisationFields', 20) &&
-        (!('personalisationFields' in data) || data.personalisationFields.size() == 0 || data.personalisationFields[0] is map) &&
-        isOptString(data, 'leadTimeLabel', 120) &&
-        data.availability is string && data.availability in ['available', 'preorder', 'low_stock', 'out_of_stock', 'archived'] &&
-        isOptNumber(data, 'stockQuantity', 0, 100000) &&
-        isOptNumber(data, 'lowStockThreshold', 0, 10000) &&
-        isOptBool(data, 'trackInventory') &&
-        isOptBool(data, 'featured') &&
-        isOptBool(data, 'bestSeller') &&
-        isOptBool(data, 'isSample') &&
-        isOptString(data, 'monogramPreviewStyle', 40) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidProductCost(data) {
-      return data.keys().hasAll(['productId', 'unitCost']) &&
-        data.keys().hasOnly([
-          'productId', 'supplierId', 'supplierProductUrl', 'supplierSku',
-          'unitCost', 'estimatedShippingCost', 'notes', 'updatedAt'
-        ]) &&
-        isValidId(data.productId) &&
-        isOptString(data, 'supplierId', 80) &&
-        isOptString(data, 'supplierProductUrl', 500) &&
-        isOptString(data, 'supplierSku', 100) &&
-        data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 500000 &&
-        isOptNumber(data, 'estimatedShippingCost', 0, 100000) &&
-        isOptString(data, 'notes', 600) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidSupplier(data) {
-      return data.keys().hasAll(['id', 'name']) &&
-        data.keys().hasOnly([
-          'id', 'name', 'website', 'productUrl', 'productReference',
-          'purchasePrice', 'shippingCost', 'expectedLeadTime', 'trackingNotes', 'updatedAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
-        isOptString(data, 'website', 400) &&
-        isOptString(data, 'productUrl', 400) &&
-        isOptString(data, 'productReference', 120) &&
-        isOptNumber(data, 'purchasePrice', 0, 500000) &&
-        isOptNumber(data, 'shippingCost', 0, 100000) &&
-        isOptString(data, 'expectedLeadTime', 120) &&
-        isOptString(data, 'trackingNotes', 500) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidOrder(data) {
-      return data.keys().hasAll([
-          'id', 'orderNumber', 'lookupHash', 'status',
-          'customerName', 'customerEmail', 'customerPhone', 'fulfillmentMethod',
-          'items', 'subtotal', 'deliveryFee', 'total',
-          'depositRequired', 'amountPaid', 'balanceRemaining',
-          'paymentMethod', 'paymentVerified',
-          'termsAccepted', 'personalisationPolicyAccepted',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'orderNumber', 'lookupHash', 'trackingCodeHash', 'idempotencyKey', 'status',
-          'customerName', 'customerEmail', 'customerPhone', 'fulfillmentMethod',
-          'deliveryAddress', 'deliverySuburb', 'deliveryCity', 'deliveryPostalCode', 'deliveryInstructions',
-          'items', 'subtotal', 'deliveryFee', 'total',
-          'depositRequired', 'amountPaid', 'balanceRemaining',
-          'paymentMethod', 'paymentVerified', 'termsAccepted', 'personalisationPolicyAccepted',
-          'supplierCost', 'actualDeliveryCost', 'refundedAmount',
-          'supplierTracking', 'estimatedCompletion', 'internalNotes', 'publicNote',
-          'submittedProofToken', 'balanceRequestedAt', 'isSample',
-          'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.orderNumber is string && data.orderNumber.size() == 9 && data.orderNumber.matches('^XL-[0-9]{6}$') &&
-        isValidLookupHash(data.lookupHash) &&
-        (!('trackingCodeHash' in data) || isValidLookupHash(data.trackingCodeHash)) &&
-        isOptString(data, 'idempotencyKey', 120) &&
-        isValidOrderStatus(data.status) &&
-        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 140 &&
-        data.customerEmail is string && data.customerEmail.size() >= 5 && data.customerEmail.size() <= 180 &&
-        data.customerPhone is string && data.customerPhone.size() >= 7 && data.customerPhone.size() <= 40 &&
-        data.fulfillmentMethod is string && data.fulfillmentMethod in ['delivery', 'collection'] &&
-        isOptString(data, 'deliveryAddress', 400) &&
-        isOptString(data, 'deliverySuburb', 120) &&
-        isOptString(data, 'deliveryCity', 120) &&
-        isOptString(data, 'deliveryPostalCode', 20) &&
-        isOptString(data, 'deliveryInstructions', 500) &&
-        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map &&
-        data.subtotal is number && data.subtotal > 0 && data.subtotal <= 2000000 &&
-        data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 50000 &&
-        data.total is number && data.total > 0 && data.total <= 2050000 &&
-        data.depositRequired is number && data.depositRequired >= 0 && data.depositRequired <= data.total &&
-        data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= data.total &&
-        data.balanceRemaining is number && data.balanceRemaining >= 0 && data.balanceRemaining <= data.total &&
-        data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 &&
-        data.paymentVerified is bool &&
-        data.termsAccepted == true &&
-        data.personalisationPolicyAccepted == true &&
-        isOptNumber(data, 'supplierCost', 0, 2000000) &&
-        isOptNumber(data, 'actualDeliveryCost', 0, 100000) &&
-        isOptNumber(data, 'refundedAmount', 0, 2050000) &&
-        isOptString(data, 'supplierTracking', 300) &&
-        isOptString(data, 'estimatedCompletion', 80) &&
-        isOptString(data, 'internalNotes', 2000) &&
-        isOptString(data, 'publicNote', 600) &&
-        isOptString(data, 'submittedProofToken', 64) &&
-        isOptString(data, 'balanceRequestedAt', 64) &&
-        isOptBool(data, 'isSample') &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidOrderLookup(data) {
-      return data.keys().hasAll([
-          'orderId', 'orderNumber', 'status', 'items',
-          'subtotal', 'deliveryFee', 'total',
-          'depositRequired', 'amountPaid', 'balanceRemaining',
-          'fulfillmentMethod', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'orderId', 'orderNumber', 'maskedEmail', 'status', 'items',
-          'subtotal', 'deliveryFee', 'total',
-          'depositRequired', 'amountPaid', 'balanceRemaining',
-          'fulfillmentMethod', 'deliveryCity', 'estimatedCompletion',
-          'publicNote', 'balanceRequestedAt', 'proofCount', 'orderDateIso',
-          'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.orderId) &&
-        data.orderNumber is string && data.orderNumber.size() == 9 && data.orderNumber.matches('^XL-[0-9]{6}$') &&
-        isOptString(data, 'maskedEmail', 180) &&
-        isValidOrderStatus(data.status) &&
-        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map &&
-        data.subtotal is number && data.subtotal > 0 && data.subtotal <= 2000000 &&
-        data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 50000 &&
-        data.total is number && data.total > 0 && data.total <= 2050000 &&
-        data.depositRequired is number && data.depositRequired >= 0 && data.depositRequired <= data.total &&
-        data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= data.total &&
-        data.balanceRemaining is number && data.balanceRemaining >= 0 && data.balanceRemaining <= data.total &&
-        data.fulfillmentMethod is string && data.fulfillmentMethod in ['delivery', 'collection'] &&
-        isOptString(data, 'deliveryCity', 120) &&
-        isOptString(data, 'estimatedCompletion', 80) &&
-        isOptString(data, 'publicNote', 600) &&
-        isOptString(data, 'balanceRequestedAt', 64) &&
-        isOptNumber(data, 'proofCount', 0, 50) &&
-        isOptString(data, 'orderDateIso', 64) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidOrderProof(data, orderId) {
-      return data.keys().hasAll([
-          'id', 'orderId', 'fileId', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'lookupHash', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'orderId', 'fileId', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'note', 'lookupHash', 'uploadedAtIso', 'createdAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.orderId == orderId &&
-        data.fileId is string && data.fileId.size() >= 4 && data.fileId.size() <= 120 && data.fileId.matches('^[a-zA-Z0-9_\\.\\-]+$') &&
-        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
-        data.mimeType is string && data.mimeType in ['image/png', 'image/jpeg', 'application/pdf'] &&
-        data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 5242880 &&
-        data.kind is string && data.kind in ['deposit', 'balance', 'additional'] &&
-        isOptString(data, 'note', 300) &&
-        isValidLookupHash(data.lookupHash) &&
-        isOptString(data, 'uploadedAtIso', 64) &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidOrderPayment(data, orderId) {
-      return data.keys().hasAll([
-          'id', 'orderId', 'type', 'amount', 'method', 'paymentDate', 'confirmedBy', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'orderId', 'type', 'amount', 'method', 'bankReference',
-          'paymentDate', 'confirmedBy', 'idempotencyKey', 'note', 'createdAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.orderId == orderId &&
-        data.type is string && data.type in ['deposit', 'balance', 'partial', 'refund'] &&
-        data.amount is number && data.amount > 0 && data.amount <= 2050000 &&
-        data.method is string && data.method.size() >= 2 && data.method.size() <= 60 &&
-        isOptString(data, 'bankReference', 120) &&
-        data.paymentDate is string && data.paymentDate.size() >= 4 && data.paymentDate.size() <= 40 &&
-        data.confirmedBy is string && data.confirmedBy.size() >= 2 && data.confirmedBy.size() <= 180 &&
-        isOptString(data, 'idempotencyKey', 120) &&
-        isOptString(data, 'note', 400) &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidAuditLog(data, orderId) {
-      return data.keys().hasAll(['id', 'orderId', 'action', 'summary', 'actor', 'createdAt']) &&
-        data.keys().hasOnly([
-          'id', 'orderId', 'action', 'summary', 'actor', 'fromStatus', 'toStatus', 'createdAtIso', 'createdAt'
-        ]) &&
-        isValidId(data.id) &&
-        data.orderId == orderId &&
-        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
-        data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 400 &&
-        data.actor is string && data.actor.size() >= 2 && data.actor.size() <= 180 &&
-        isOptString(data, 'fromStatus', 60) &&
-        isOptString(data, 'toStatus', 60) &&
-        isOptString(data, 'createdAtIso', 64) &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidLegalPage(data) {
-      return data.keys().hasAll(['id', 'title', 'content']) &&
-        data.keys().hasOnly(['id', 'title', 'subtitle', 'content', 'lastReviewed', 'updatedAt']) &&
-        data.id is string && data.id.size() >= 1 && data.id.size() <= 60 && data.id.matches('^[a-z0-9\\-]+$') &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
-        isOptString(data, 'subtitle', 240) &&
-        data.content is string && data.content.size() >= 1 && data.content.size() <= 16000 &&
-        isOptString(data, 'lastReviewed', 40) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidEmailTemplate(data) {
-      return data.keys().hasAll(['id', 'name', 'subject', 'body']) &&
-        data.keys().hasOnly(['id', 'name', 'triggerStatus', 'subject', 'body', 'whatsappBody', 'updatedAt']) &&
-        data.id is string && data.id.size() >= 1 && data.id.size() <= 60 && data.id.matches('^[a-z0-9_\\-]+$') &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
-        isOptString(data, 'triggerStatus', 60) &&
-        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200 &&
-        data.body is string && data.body.size() >= 1 && data.body.size() <= 6000 &&
-        isOptString(data, 'whatsappBody', 1600) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidNewsletter(data) {
-      return data.keys().hasAll(['email', 'consent', 'createdAt']) &&
-        data.keys().hasOnly(['email', 'consent', 'createdAt']) &&
-        data.email is string && data.email.size() >= 5 && data.email.size() <= 180 &&
-        data.consent == true &&
-        data.createdAt == request.time;
-    }
-
-    function isValidQuoteRequest(data) {
-      return data.keys().hasAll(['id', 'productName', 'customerName', 'customerEmail', 'quantity', 'status', 'createdAt']) &&
-        data.keys().hasOnly([
-          'id', 'productId', 'productName', 'customerName', 'customerEmail',
-          'customerPhone', 'companyName', 'quantity', 'details', 'status', 'createdAt'
-        ]) &&
-        isValidId(data.id) &&
-        isOptString(data, 'productId', 80) &&
-        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
-        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 140 &&
-        data.customerEmail is string && data.customerEmail.size() >= 5 && data.customerEmail.size() <= 180 &&
-        isOptString(data, 'customerPhone', 40) &&
-        isOptString(data, 'companyName', 140) &&
-        data.quantity is number && data.quantity >= 1 && data.quantity <= 100000 &&
-        isOptString(data, 'details', 2000) &&
-        data.status is string && data.status in ['new', 'quoted', 'closed'] &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidPublicStoreConfig(data) {
-      return data.keys().hasOnly([
-          'id', 'storeName', 'logoText', 'logoUrl', 'tagline',
-          'contactEmail', 'whatsappNumber', 'operatingArea',
-          'legalEntityType', 'legalSellerName', 'legalDisclosure', 'registrationNumber',
-          'deliveryPolicySummary', 'standardDeliveryFee', 'freeDeliveryThreshold',
-          'collectionEnabled', 'collectionLocation', 'collectionInstructions',
-          'defaultDepositPercentage', 'currency', 'vatRegistered', 'vatRate', 'vatNumber',
-          'socialInstagram', 'socialFacebook', 'socialTikTok',
-          'announcementBanner', 'updatedAt'
-        ]) &&
-        isOptString(data, 'storeName', 100) &&
-        isOptString(data, 'logoText', 60) &&
-        isOptString(data, 'logoUrl', 500) &&
-        isOptString(data, 'tagline', 200) &&
-        isOptString(data, 'contactEmail', 180) &&
-        isOptString(data, 'whatsappNumber', 40) &&
-        isOptString(data, 'operatingArea', 200) &&
-        isOptString(data, 'legalEntityType', 80) &&
-        isOptString(data, 'legalSellerName', 160) &&
-        isOptString(data, 'legalDisclosure', 800) &&
-        isOptString(data, 'registrationNumber', 80) &&
-        isOptString(data, 'deliveryPolicySummary', 500) &&
-        isOptNumber(data, 'standardDeliveryFee', 0, 10000) &&
-        isOptNumber(data, 'freeDeliveryThreshold', 0, 100000) &&
-        isOptBool(data, 'collectionEnabled') &&
-        isOptString(data, 'collectionLocation', 240) &&
-        isOptString(data, 'collectionInstructions', 400) &&
-        isOptNumber(data, 'defaultDepositPercentage', 0, 100) &&
-        isOptString(data, 'currency', 10) &&
-        isOptBool(data, 'vatRegistered') &&
-        isOptNumber(data, 'vatRate', 0, 30) &&
-        isOptString(data, 'vatNumber', 60) &&
-        isOptString(data, 'socialInstagram', 240) &&
-        isOptString(data, 'socialFacebook', 240) &&
-        isOptString(data, 'socialTikTok', 240) &&
-        isOptString(data, 'announcementBanner', 200) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidBankingConfig(data) {
-      return data.keys().hasOnly([
-          'id', 'bankName', 'accountHolder', 'accountType',
-          'accountNumber', 'branchCode', 'paymentInstructions',
-          'isConfigured', 'updatedAt'
-        ]) &&
-        isOptString(data, 'bankName', 120) &&
-        isOptString(data, 'accountHolder', 160) &&
-        isOptString(data, 'accountType', 80) &&
-        isOptString(data, 'accountNumber', 60) &&
-        isOptString(data, 'branchCode', 40) &&
-        isOptString(data, 'paymentInstructions', 600) &&
-        isOptBool(data, 'isConfigured') &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidIntegrationsConfig(data) {
-      return data.keys().hasOnly([
-          'id', 'activePaymentMethod', 'enabledGateways',
-          'autoDeductStockOnConfirm', 'lowStockAlertsEnabled',
-          'inventorySyncMode', 'inventoryWebhookUrl',
-          'emailMode', 'whatsappMode', 'updatedAt'
-        ]) &&
-        isOptString(data, 'activePaymentMethod', 40) &&
-        isOptList(data, 'enabledGateways', 10) &&
-        (!('enabledGateways' in data) || data.enabledGateways.size() == 0 || data.enabledGateways[0] is string) &&
-        isOptBool(data, 'autoDeductStockOnConfirm') &&
-        isOptBool(data, 'lowStockAlertsEnabled') &&
-        isOptString(data, 'inventorySyncMode', 40) &&
-        isOptString(data, 'inventoryWebhookUrl', 400) &&
-        isOptString(data, 'emailMode', 40) &&
-        isOptString(data, 'whatsappMode', 40) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp);
-    }
-
-    function isValidStoreConfig(data) {
-      return data.keys().hasAll(['id']) &&
-        data.id is string && (
-          (data.id == 'public' && isValidPublicStoreConfig(data)) ||
-          (data.id == 'banking' && isValidBankingConfig(data)) ||
-          (data.id == 'integrations' && isValidIntegrationsConfig(data))
-        );
-    }
-
-    function isValidAdminUser(data) {
-      return data.keys().hasAll(['email', 'role']) &&
-        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
-        data.email is string && data.email.size() >= 5 && data.email.size() <= 180 &&
-        data.role == 'admin' &&
-        (!('createdAt' in data) || data.createdAt is timestamp);
-    }
-
-    function isGuestOrderProofTransition() {
-      return existing().status in ['Awaiting Deposit', 'Balance Due'] &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedProofToken', 'updatedAt']) &&
-        incoming().submittedProofToken is string &&
-        (incoming().submittedProofToken == existing().lookupHash ||
-          ('trackingCodeHash' in existing() && incoming().submittedProofToken == existing().trackingCodeHash)) &&
-        ((existing().status == 'Awaiting Deposit' && incoming().status == 'Awaiting Deposit Verification') ||
-         (existing().status == 'Balance Due' && incoming().status == 'Balance Verification')) &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
-    }
-
-    function isGuestLookupProofTransition() {
-      return existing().status in ['Awaiting Deposit', 'Balance Due'] &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofCount', 'updatedAt']) &&
-        ((existing().status == 'Awaiting Deposit' && incoming().status == 'Awaiting Deposit Verification') ||
-         (existing().status == 'Balance Due' && incoming().status == 'Balance Verification')) &&
-        incoming().orderId == existing().orderId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
-    }
-
-    function parentOrderMatchesProofHash(orderId, hash) {
-      let parent = get(/databases/$(database)/documents/orders/$(orderId)).data;
-      return parent.lookupHash == hash ||
-        ('trackingCodeHash' in parent && parent.trackingCodeHash == hash);
-    }
-
-    // -------------------------------------------------------------------------
-    // Collection Rules
-    // -------------------------------------------------------------------------
-
-    match /test/connection {
-      allow get: if true;
-      allow list, write: if false;
-    }
-
-    match /admins/{uid} {
-      allow get: if isValidId(uid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == uid));
-      allow list: if isAdmin();
-      allow create, update: if isValidId(uid) && isValidAdminUser(incoming()) && isAdmin();
-      allow delete: if isValidId(uid) && isAdmin();
-    }
-
-    match /departments/{deptId} {
-      allow get: if isValidId(deptId);
-      allow list: if resource.data.active == true || isAdmin();
-      allow create, update: if isValidId(deptId) && isValidDepartment(incoming()) && isAdmin();
-      allow delete: if isValidId(deptId) && isAdmin();
-    }
-
+    // ---------------------------------------------------------------------
+    // Public storefront catalogue (read-only)
+    // ---------------------------------------------------------------------
     match /products/{productId} {
-      allow get: if isValidId(productId);
-      allow list: if resource.data.availability != 'archived' || isAdmin();
-      allow create, update: if isValidId(productId) && isValidProduct(incoming()) && isAdmin();
-      allow delete: if isValidId(productId) && isAdmin();
+      allow read: if true;
+      allow write: if false;
     }
 
-    match /productCosts/{productId} {
-      allow get, delete: if isValidId(productId) && isAdmin();
-      allow list: if isAdmin();
-      allow create, update: if isValidId(productId) && isValidProductCost(incoming()) && isAdmin();
-    }
-
-    match /suppliers/{supplierId} {
-      allow get, delete: if isValidId(supplierId) && isAdmin();
-      allow list: if isAdmin();
-      allow create, update: if isValidId(supplierId) && isValidSupplier(incoming()) && isAdmin();
-    }
-
-    match /orders/{orderId} {
-      allow get, delete: if isValidId(orderId) && isAdmin();
-      allow list: if isAdmin();
-
-      allow create: if isValidId(orderId) &&
-        incoming().id == orderId &&
-        isValidOrder(incoming()) &&
-        incoming().status == 'Awaiting Deposit' &&
-        incoming().amountPaid == 0 &&
-        incoming().paymentVerified == false &&
-        incoming().balanceRemaining == incoming().total &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (!('supplierCost' in incoming()) || incoming().supplierCost == 0) &&
-        (!('refundedAmount' in incoming()) || incoming().refundedAmount == 0) &&
-        (!('internalNotes' in incoming()) || incoming().internalNotes == '');
-
-      allow update: if isValidId(orderId) &&
-        isValidOrder(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().orderNumber == existing().orderNumber &&
-        incoming().createdAt == existing().createdAt &&
-        (
-          (isAdmin() && incoming().updatedAt == request.time) ||
-          isGuestOrderProofTransition()
-        );
-
-      match /proofs/{proofId} {
-        allow get, delete: if isValidId(orderId) && isValidId(proofId) && isAdmin();
-        allow list: if isValidId(orderId) && isAdmin();
-        allow create: if isValidId(orderId) &&
-          isValidId(proofId) &&
-          incoming().id == proofId &&
-          isValidOrderProof(incoming(), orderId) &&
-          incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/orders/$(orderId)) &&
-          (isAdmin() || parentOrderMatchesProofHash(orderId, incoming().lookupHash));
-        allow update: if false;
-      }
-
-      match /payments/{paymentId} {
-        allow get, delete: if isValidId(orderId) && isValidId(paymentId) && isAdmin();
-        allow list: if isValidId(orderId) && isAdmin();
-        allow create: if isValidId(orderId) &&
-          isValidId(paymentId) &&
-          incoming().id == paymentId &&
-          isValidOrderPayment(incoming(), orderId) &&
-          incoming().createdAt == request.time &&
-          isAdmin() &&
-          exists(/databases/$(database)/documents/orders/$(orderId));
-        allow update: if false;
-      }
-
-      match /auditLogs/{logId} {
-        allow get: if isValidId(orderId) && isValidId(logId) && isAdmin();
-        allow list: if isValidId(orderId) && isAdmin();
-        allow create: if isValidId(orderId) &&
-          isValidId(logId) &&
-          incoming().id == logId &&
-          isValidAuditLog(incoming(), orderId) &&
-          incoming().createdAt == request.time &&
-          isAdmin() &&
-          exists(/databases/$(database)/documents/orders/$(orderId));
-        allow update, delete: if false;
-      }
-    }
-
-    match /orderLookups/{lookupHash} {
-      allow get: if isValidLookupHash(lookupHash);
-      allow list: if isAdmin();
-      allow create: if isValidLookupHash(lookupHash) &&
-        isValidOrderLookup(incoming()) &&
-        incoming().status == 'Awaiting Deposit' &&
-        incoming().amountPaid == 0 &&
-        incoming().balanceRemaining == incoming().total &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId));
-      allow update: if isValidLookupHash(lookupHash) &&
-        isValidOrderLookup(incoming()) &&
-        (
-          (isAdmin() && incoming().updatedAt == request.time) ||
-          isGuestLookupProofTransition()
-        );
-      allow delete: if isValidLookupHash(lookupHash) && isAdmin();
-    }
-
-    match /storeConfig/{configId} {
-      allow get: if isValidId(configId) && (
-        configId in ['public', 'banking'] ||
-        (configId == 'integrations' && isAdmin())
-      );
-      allow list: if isAdmin();
-      allow create, update: if isValidId(configId) &&
-        incoming().id == configId &&
-        isValidStoreConfig(incoming()) &&
-        isAdmin();
-      allow delete: if false;
+    match /departments/{departmentId} {
+      allow read: if true;
+      allow write: if false;
     }
 
     match /legalPages/{pageId} {
-      allow get: if isValidId(pageId);
-      allow list: if resource.data.id is string;
-      allow create, update: if isValidId(pageId) && isValidLegalPage(incoming()) && isAdmin();
-      allow delete: if isValidId(pageId) && isAdmin();
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Public settings and EFT banking details are shown on the storefront.
+    match /storeConfig/{configId} {
+      allow read: if configId in ['public', 'banking'];
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Private data — server-only
+    // ---------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /orderLookups/{lookupHash} {
+      allow read, write: if false;
+    }
+
+    match /orderNumbers/{orderNumber} {
+      allow read, write: if false;
+    }
+
+    match /counters/{counterId} {
+      allow read, write: if false;
+    }
+
+    match /idempotency/{key} {
+      allow read, write: if false;
+    }
+
+    match /uploads/{fileId} {
+      allow read, write: if false;
+    }
+
+    match /quotes/{quoteId} {
+      allow read, write: if false;
+    }
+
+    match /newsletter/{emailHash} {
+      allow read, write: if false;
+    }
+
+    match /productCosts/{productId} {
+      allow read, write: if false;
+    }
+
+    match /suppliers/{supplierId} {
+      allow read, write: if false;
     }
 
     match /emailTemplates/{templateId} {
-      allow get, delete: if isValidId(templateId) && isAdmin();
-      allow list: if isAdmin();
-      allow create, update: if isValidId(templateId) && isValidEmailTemplate(incoming()) && isAdmin();
+      allow read, write: if false;
     }
 
-    match /newsletterSubscribers/{subId} {
-      allow get, delete: if isValidId(subId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isValidId(subId) && isValidNewsletter(incoming());
-      allow update: if false;
+    match /auditLogs/{logId} {
+      allow read, write: if false;
     }
 
-    match /quoteRequests/{quoteId} {
-      allow get, delete: if isValidId(quoteId) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isValidId(quoteId) &&
-        incoming().id == quoteId &&
-        isValidQuoteRequest(incoming()) &&
-        incoming().status == 'new' &&
-        incoming().createdAt == request.time;
-      allow update: if isValidId(quoteId) &&
-        isValidQuoteRequest(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().createdAt == existing().createdAt &&
-        isAdmin();
+    // Administrator membership is managed server-side only. A client must never
+    // be able to grant itself admin rights.
+    match /admins/{uid} {
+      allow read, write: if false;
+    }
+
+    match /system/{docId} {
+      allow read, write: if false;
     }
   }
 }
