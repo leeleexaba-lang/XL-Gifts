@@ -10,6 +10,12 @@ import { CatalogueService } from './server/services/catalogue.ts';
 import { OrderService } from './server/services/orders.ts';
 import { createStore } from './server/store/index.ts';
 
+function fatal(message: string, error: unknown): never {
+  const detail = error instanceof Error ? error.message : String(error);
+  console.error(`${message}: ${detail}`);
+  process.exit(1);
+}
+
 async function startServer() {
   const { app: firebaseApp, error } = initFirebaseAdmin();
   const adminMailbox = process.env.ADMIN_EMAILS || 'leeleexaba@gmail.com';
@@ -34,7 +40,17 @@ async function startServer() {
     },
   });
 
-  await catalogue.ensureSeeded();
+  // Touch the database before accepting traffic. Missing or unusable
+  // credentials then fail here with a clear message instead of surfacing as an
+  // asynchronous driver error after the port is already open.
+  try {
+    await catalogue.ensureSeeded();
+  } catch (seedError) {
+    if (isProduction) {
+      fatal('[fatal] Firestore is not reachable, refusing to start', seedError);
+    }
+    console.warn(`[store] catalogue seeding skipped: ${(seedError as Error).message}`);
+  }
 
   const app = createApp({
     store,
@@ -72,7 +88,13 @@ async function startServer() {
   });
 }
 
+process.on('unhandledRejection', (reason) => {
+  const detail = reason instanceof Error ? reason.message : String(reason);
+  console.error(`[fatal] Unhandled rejection: ${detail}`);
+  process.exit(1);
+});
+
 startServer().catch((err) => {
-  console.error('Failed to start XL Media Store server:', err);
+  console.error('Failed to start XL Media Store server:', err instanceof Error ? err.message : err);
   process.exit(1);
 });
