@@ -277,7 +277,8 @@ async function main() {
   let filesCopied = 0;
   let filesSkipped = 0;
   let filesMissing = 0;
-  for (const fileId of new Set([...Object.keys(proofAccess), ...proofsByFileId.keys()])) {
+  const referencedProofFiles = new Set([...Object.keys(proofAccess), ...proofsByFileId.keys()]);
+  for (const fileId of referencedProofFiles) {
     if (!SAFE_PROOF_FILE.test(fileId)) {
       console.warn(`skip   uploads/proofs/${fileId} (unsafe file name)`);
       filesSkipped += 1;
@@ -307,6 +308,21 @@ async function main() {
     // Reconcile the counter with the orders actually present, never lowering it.
     const reconciled = await new OrderService(store).ensureOrderCounter();
     console.log(`counters/orders reconciled to ${reconciled}`);
+  }
+
+  // Files on disk with no order/proofAccess entry are reported, not copied:
+  // without metadata there is no order to authorise or attach them to.
+  try {
+    const orphanFiles = fs
+      .readdirSync(LEGACY_PROOFS_DIR)
+      .filter((name) => !referencedProofFiles.has(name));
+    if (orphanFiles.length > 0) {
+      console.warn(
+        `orphan legacy proof file(s) not referenced by any order (left in place): ${orphanFiles.join(', ')}`,
+      );
+    }
+  } catch {
+    // No legacy uploads directory — nothing to report.
   }
 
   console.log(

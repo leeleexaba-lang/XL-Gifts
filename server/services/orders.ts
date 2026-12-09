@@ -188,7 +188,12 @@ export class OrderService {
   }
 
   async createOrder(input: CreateOrderInput): Promise<CreatedOrder> {
-    await this.ensureOrderCounter();
+    // Bootstrap the counter from history only when it is missing. The checkout
+    // transaction has an `orderNumbers/{ref}` uniqueness backstop, so a stale
+    // counter self-heals without listing thousands of orders on every checkout.
+    if (!(await this.store.get(ORDER_COUNTER_PATH))) {
+      await this.ensureOrderCounter();
+    }
 
     const nowIso = new Date().toISOString();
     const orderId = `ord_${crypto.randomBytes(6).toString('hex')}`;

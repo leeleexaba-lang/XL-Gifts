@@ -19,6 +19,11 @@ function fatal(message: string, error: unknown): never {
 async function startServer() {
   const { app: firebaseApp, error } = initFirebaseAdmin();
   const adminMailbox = process.env.ADMIN_EMAILS || 'leeleexaba@gmail.com';
+  if (!String(process.env.ADMIN_EMAILS ?? '').trim()) {
+    const warning = `ADMIN_EMAILS is not set; using the bootstrap administrator (${adminMailbox}). Set it before going live.`;
+    if (isProduction) console.warn(`[auth] WARNING: ${warning}`);
+    else console.log(`[auth] ${warning}`);
+  }
   console.log(`[firebase] admin sdk: ${firebaseApp ? 'initialised' : `unavailable (${error})`}`);
   console.log(`[auth] administrator allowlist: ${adminMailbox}`);
 
@@ -45,11 +50,14 @@ async function startServer() {
   // asynchronous driver error after the port is already open.
   try {
     await catalogue.ensureSeeded();
-  } catch (seedError) {
+    // Reconcile once per start so a restored or reset counter cannot reissue an
+    // existing reference. Per-checkout creation only bootstraps when missing.
+    await orders.ensureOrderCounter();
+  } catch (startupError) {
     if (isProduction) {
-      fatal('[fatal] Firestore is not reachable, refusing to start', seedError);
+      fatal('[fatal] Firestore is not reachable, refusing to start', startupError);
     }
-    console.warn(`[store] catalogue seeding skipped: ${(seedError as Error).message}`);
+    console.warn(`[store] startup database check skipped: ${(startupError as Error).message}`);
   }
 
   const app = createApp({

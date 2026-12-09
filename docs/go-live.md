@@ -101,9 +101,10 @@ health check to `GET /api/health`. It must answer:
 { "ok": true, "service": "xl-media-store", "storeBackend": "firestore" }
 ```
 
-If the service stops at startup with `[fatal] ... Firestore is not reachable`,
-the runtime service account or the database id is wrong. The service refuses to
-start rather than write orders to a disk that disappears.
+If the service stops at startup with a `[fatal]` message such as
+`Firestore is not reachable` or `Could not load the default credentials`, the
+runtime service account, credentials or database id is wrong. The service refuses
+to start rather than write orders to a disk that disappears.
 
 ## 5. Check the deployed site
 
