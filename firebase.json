@@ -6,6 +6,12 @@
       "indexes": "firestore.indexes.json"
     }
   ],
+  "storage": [
+    {
+      "bucket": "supple-axle-mc9s2.firebasestorage.app",
+      "rules": "storage.rules"
+    }
+  ],
   "emulators": {
     "firestore": {
       "port": 8080,

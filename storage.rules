@@ -1,0 +1,13 @@
+rules_version = '2';
+
+// The browser never reads or writes uploads directly. Customer proof-of-payment
+// files and product images are served by the Express API using the Admin SDK,
+// which bypasses these rules. Deny every client read/write so a bucket created
+// in "test mode" can never expose private proof documents.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
