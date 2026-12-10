@@ -277,6 +277,7 @@ async function main() {
   let filesCopied = 0;
   let filesSkipped = 0;
   let filesMissing = 0;
+  let filesFailed = 0;
   const referencedProofFiles = new Set([...Object.keys(proofAccess), ...proofsByFileId.keys()]);
   for (const fileId of referencedProofFiles) {
     if (!SAFE_PROOF_FILE.test(fileId)) {
@@ -295,9 +296,19 @@ async function main() {
       continue;
     }
     if (apply) {
-      await files.save('proofs', fileId, fs.readFileSync(sourceFile), mimeFromExtension(fileId));
-      filesCopied += 1;
-      console.log(`file   uploads/proofs/${fileId}`);
+      try {
+        await files.save('proofs', fileId, fs.readFileSync(sourceFile), mimeFromExtension(fileId));
+        filesCopied += 1;
+        console.log(`file   uploads/proofs/${fileId}`);
+      } catch (error) {
+        // A missing bucket or storage permission must not abort a migration
+        // whose documents are already written. Report it and keep going so the
+        // counter reconcile and summary still run; the process exits non-zero.
+        filesFailed += 1;
+        console.error(
+          `fail   uploads/proofs/${fileId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     } else {
       filesCopied += 1;
       console.log(`plan   uploads/proofs/${fileId}`);
