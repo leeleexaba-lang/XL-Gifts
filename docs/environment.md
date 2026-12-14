@@ -27,6 +27,7 @@ The app reads environment variables through `server/config.ts` and
 | `FIREBASE_PROJECT_ID` | Project id (falls back to `firebase-applet-config.json`) |
 | `FIRESTORE_DATABASE_ID` | Non-default Firestore database id |
 | `UPLOAD_BUCKET` | Cloud Storage bucket for uploads. Unset + local backend = disk |
+| `UPLOAD_STORAGE` | `firestore` keeps uploads in Firestore (no bucket needed); `local` forces disk |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Service-account JSON (single line, non-Google environments) |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | Path to a service-account JSON file |
 | `FIRESTORE_EMULATOR_HOST` | Point the Admin SDK at the local emulator, e.g. `127.0.0.1:8080` |

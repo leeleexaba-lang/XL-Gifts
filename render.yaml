@@ -1,0 +1,43 @@
+# Render blueprint — free-tier deployment for XL Media Store.
+#
+# The store runs on Render's free web service and keeps all durable state in
+# Firestore, including proof-of-payment files (UPLOAD_STORAGE=firestore), so no
+# Cloud Storage bucket or billing account is required.
+#
+# Before the first deploy:
+#   1. Upload the Google credential as a Render Secret File named `adc.json`
+#      (mounted at /etc/secrets/adc.json).
+#   2. Set ADMIN_EMAILS and APP_URL in the Render dashboard.
+#   3. Add the Render URL to Firebase Auth → Authorized domains.
+#
+# Free services sleep after inactivity; the first request after a sleep can take
+# 30–60 seconds. See docs/render.md.
+
+services:
+  - type: web
+    name: xl-media-store
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.20.0
+      - key: NODE_ENV
+        value: production
+      - key: UPLOAD_STORAGE
+        value: firestore
+      - key: FIREBASE_PROJECT_ID
+        value: supple-axle-mc9s2
+      - key: FIRESTORE_DATABASE_ID
+        value: ai-studio-4ffb9f7b-3609-495a-b5af-ce2458a6d325
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/adc.json
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: APP_URL
+        sync: false

@@ -1,0 +1,64 @@
+# Render (free tier)
+
+This is the no-billing deployment path. The Express app runs on Render's free
+web service, all durable state stays in Firestore, and proof-of-payment files
+are stored in Firestore as chunked base64 documents instead of Cloud Storage.
+
+```
+Browser → Render (Express + built SPA) → Firestore (data + upload blobs)
+```
+
+## What you need
+
+- A free [Render](https://render.com) account (GitHub sign-in, no card)
+- The repository pushed to GitHub (it already is)
+- The Google credential file for the account that can read/write Firestore
+  (`~/.config/gcloud/application_default_credentials.json` on this machine)
+
+> The credential is an OAuth refresh token for `leeleexaba@gmail.com`. Treat it
+> like a password. Revoke it (Google Account → Security → Third-party access, or
+> `firebase logout`) when you move to a billed Cloud Run deployment.
+
+## First deploy
+
+1. In Render: **New → Blueprint**, connect the GitHub repo, and select `main`.
+   Render reads `render.yaml`.
+2. Create the **Secret File** named `adc.json`:
+   - Render service → **Environment → Secret Files → Add**
+   - Filename: `adc.json`
+   - Contents: the JSON from `~/.config/gcloud/application_default_credentials.json`
+   - It mounts at `/etc/secrets/adc.json` (already referenced by `render.yaml`).
+3. Set the two dashboard-managed variables:
+   - `ADMIN_EMAILS` — the verified Google email(s) allowed into `/admin`
+   - `APP_URL` — the Render URL, e.g. `https://xl-media-store.onrender.com`
+4. Deploy. The build runs `npm ci --include=dev && npm run build`; the service
+   starts with `npm start` and reports healthy at `/api/health`.
+5. In **Firebase Console → Authentication → Settings → Authorized domains**, add
+   the Render hostname (without `https://`). Google admin sign-in fails without
+   this.
+
+## Verify
+
+```bash
+curl https://<your-service>.onrender.com/api/health
+# { "ok": true, "service": "xl-media-store", "storeBackend": "firestore" }
+```
+
+Then place a test order and upload a proof. It must move the order to a
+*verification* state and must **not** mark it paid.
+
+## Limits of the free tier
+
+- The service sleeps after inactivity; the first request can take 30–60 s.
+- Firestore free quota: 1 GiB storage, 20k writes/day. A proof upload is a
+  handful of writes, so this suits a low-volume store but not heavy traffic.
+- Render's free instance has limited CPU/RAM; image-heavy admin screens may be
+  slow.
+- No transactional email is sent (draft-only mode) until an email provider is
+  configured.
+
+## Moving to Cloud Run later
+
+When billing is available, the same code runs unchanged on Cloud Run with
+`UPLOAD_BUCKET` set (Cloud Storage). Remove `UPLOAD_STORAGE=firestore`, deploy
+per `docs/cloud-run.md`, and revoke the Render credential.
