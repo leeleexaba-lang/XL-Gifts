@@ -6,12 +6,14 @@ import {
   LayoutDashboard,
   LogOut,
   Mail,
+  Menu,
   MessageSquare,
   Package,
   Plug,
   Settings,
   ShoppingCart,
   Truck,
+  X,
 } from 'lucide-react';
 import { User, signOut } from 'firebase/auth';
 import {
@@ -27,7 +29,11 @@ import {
   QuoteRequest,
   Supplier,
 } from '../../types/domain';
-import { computeOrderMetrics, formatZar } from '../../utils/commerce';
+import {
+  computeOrderMetrics,
+  formatZar,
+  isProductVisibleOnStorefront,
+} from '../../utils/commerce';
 import { auth } from '../../services/firebase';
 import { AdminAuthGate } from './AdminAuthGate';
 import { AdminOrdersTab } from './AdminOrdersTab';
@@ -85,6 +91,7 @@ export function AdminDashboard({
   onBackToStore,
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [data, setData] = useState<AdminStatePayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -181,26 +188,42 @@ export function AdminDashboard({
 
   return (
     <div className="min-h-screen bg-[#F6F7F8] flex flex-col lg:flex-row">
-      {/* Sidebar (248px desktop) */}
+      {/* Sidebar (248px desktop) + collapsible mobile navigation */}
       <aside className="lg:w-[248px] lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto bg-[#17233C] text-white shrink-0 flex flex-col">
-        <div className="px-6 py-5 border-b border-white/15 flex items-center justify-between">
-          <div>
+        <div className="px-4 py-3 lg:px-6 lg:py-5 border-b border-white/15 flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <p className="font-display text-[15px] font-bold tracking-[0.14em]">XL MEDIA</p>
             <p className="text-[11px] text-white/60 mt-0.5">Store Administration</p>
           </div>
-          <button
-            type="button"
-            onClick={onBackToStore}
-            aria-label="Back to storefront"
-            className="text-white/70 hover:text-white p-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onBackToStore}
+              aria-label="Back to storefront"
+              className="text-white/70 hover:text-white inline-flex items-center justify-center min-w-[44px] min-h-[44px] cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+              aria-label={mobileNavOpen ? 'Close administrator menu' : 'Open administrator menu'}
+              aria-expanded={mobileNavOpen}
+              aria-controls="admin-mobile-nav"
+              className="lg:hidden inline-flex items-center gap-1.5 px-3 min-h-[44px] border border-white/25 text-[12px] font-medium text-white hover:bg-white/10 cursor-pointer"
+            >
+              {mobileNavOpen ? <X className="w-4 h-4" aria-hidden="true" /> : <Menu className="w-4 h-4" aria-hidden="true" />}
+              <span>Menu</span>
+            </button>
+          </div>
         </div>
 
         <nav
+          id="admin-mobile-nav"
           aria-label="Administrator navigation"
-          className="p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible flex-1"
+          className={`${
+            mobileNavOpen ? 'grid grid-cols-2 gap-1 p-3' : 'hidden'
+          } lg:flex lg:flex-col lg:gap-1 lg:p-3 flex-1`}
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -209,16 +232,19 @@ export function AdminDashboard({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
-                className={`flex items-center justify-between gap-2.5 px-3 py-2.5 text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                onClick={() => {
+                  setTab(item.id);
+                  setMobileNavOpen(false);
+                }}
+                className={`flex items-center justify-between gap-2.5 px-3 min-h-[44px] lg:py-2.5 text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-white text-[#17233C] font-semibold'
                     : 'text-white/80 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5">
+                <span className="inline-flex items-center gap-2.5 min-w-0">
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
                 {typeof item.count === 'number' && item.count > 0 && (
                   <span
@@ -232,6 +258,17 @@ export function AdminDashboard({
               </button>
             );
           })}
+          <div className="col-span-2 lg:hidden mt-2 pt-3 border-t border-white/15 flex items-center justify-between gap-3 text-[12px]">
+            <span className="text-white/60 truncate">Signed in: {adminActor}</span>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 border border-white/25 text-white/85 hover:text-white cursor-pointer shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sign out</span>
+            </button>
+          </div>
         </nav>
 
         <div className="p-4 border-t border-white/15 text-[12px] space-y-2 hidden lg:block">
@@ -240,9 +277,9 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="inline-flex items-center gap-1.5 text-white/80 hover:text-white pt-1 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[44px] text-white/80 hover:text-white cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Sign out</span>
           </button>
         </div>
@@ -250,33 +287,33 @@ export function AdminDashboard({
 
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-[#E5E7EB] px-6 h-16 flex items-center justify-between gap-4">
-          <div className="text-[13px] text-slate-500">
-            <span>Admin</span>
-            <span className="mx-2">/</span>
+        <header className="bg-white border-b border-[#E5E7EB] px-4 sm:px-6 min-h-16 py-2 flex items-center justify-between gap-3">
+          <div className="text-[13px] text-slate-500 min-w-0 truncate">
+            <span className="hidden sm:inline">Admin</span>
+            <span className="hidden sm:inline mx-2">/</span>
             <span className="text-[#17233C] font-semibold capitalize">
               {navItems.find((n) => n.id === tab)?.label}
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onBackToStore}
-              className="px-3.5 py-1.5 border border-[#D1D5DB] text-[12px] font-medium text-[#17233C] hover:border-[#17233C] whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3 min-h-[44px] border border-[#D1D5DB] text-[12px] font-medium text-[#17233C] hover:border-[#17233C] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              View Storefront
+              Storefront
             </button>
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="lg:hidden px-3 py-1.5 text-[12px] text-slate-600 cursor-pointer"
+              className="lg:hidden px-2 min-h-[44px] text-[12px] text-slate-600 cursor-pointer"
             >
               Sign out
             </button>
           </div>
         </header>
 
-        <main className="p-6 sm:p-8 flex-1 overflow-x-hidden">
+        <main className="p-4 sm:p-6 lg:p-8 flex-1 overflow-x-hidden min-w-0">
           {error && (
             <div role="alert" className="mb-6 bg-red-50 border border-red-200 px-4 py-3 text-[13px] text-red-800">
               {error}
@@ -363,7 +400,7 @@ export function AdminDashboard({
                     <div className="bg-white border border-[#E5E7EB] p-5">
                       <p className="text-[12px] text-slate-500">Active Products</p>
                       <p className="font-mono text-[20px] text-[#17233C] mt-1 tabular-nums">
-                        {data.products.filter((p) => p.availability !== 'archived').length}
+                        {data.products.filter((p) => isProductVisibleOnStorefront(p)).length}
                       </p>
                     </div>
                     <div className="bg-white border border-[#E5E7EB] p-5">
@@ -385,6 +422,7 @@ export function AdminDashboard({
               {tab === 'orders' && (
                 <AdminOrdersTab
                   orders={data.orders}
+                  products={data.products}
                   templates={data.emailTemplates}
                   banking={data.bankingConfig}
                   adminToken={adminToken}
@@ -488,6 +526,8 @@ export function AdminDashboard({
                   productCosts={data.productCosts}
                   departments={data.departments}
                   suppliers={data.suppliers}
+                  orders={data.orders}
+                  defaultDepositPercentage={data.publicConfig.defaultDepositPercentage}
                   adminToken={adminToken}
                   onSaveProduct={async (product, cost) => {
                     await adminRequest(`/api/admin/products/${encodeURIComponent(product.id)}`, {

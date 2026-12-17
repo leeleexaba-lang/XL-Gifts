@@ -236,3 +236,169 @@ test('proof upload is rejected for unknown orders and never confirms payment', a
   assert.equal(tracked.lookup.status, 'Awaiting Deposit Verification');
 });
 
+test('product image upload requires admin, validates bytes and streams publicly', async () => {
+  const anonymous = await fetch(`${baseUrl}/api/uploads/product-image`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ dataBase64: `data:image/png;base64,${PNG_1X1}` }),
+  });
+  assert.equal(anonymous.status, 401);
+
+  const adminHeaders = {
+    'content-type': 'application/json',
+    authorization: 'Bearer admin-token',
+  };
+
+  const invalid = await fetch(`${baseUrl}/api/uploads/product-image`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ dataBase64: `data:image/png;base64,${Buffer.from('not an image').toString('base64')}` }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const uploaded = await fetch(`${baseUrl}/api/uploads/product-image`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ dataBase64: `data:image/png;base64,${PNG_1X1}` }),
+  });
+  assert.equal(uploaded.status, 201);
+  const { url } = (await uploaded.json()) as { url: string };
+  assert.match(url, /^\/api\/uploads\/product-image\/prd_[a-f0-9]+\.png$/);
+
+  const fetched = await fetch(`${baseUrl}${url}`);
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get('content-type'), 'image/png');
+  const bytes = Buffer.from(await fetched.arrayBuffer());
+  assert.deepEqual(bytes, Buffer.from(PNG_1X1, 'base64'));
+
+  const missing = await fetch(`${baseUrl}/api/uploads/product-image/prd_missing.png`);
+  assert.equal(missing.status, 404);
+});
+
+test('admin product lifecycle is enforced end-to-end and order-referenced deletes return 409', async () => {
+  const headers = {
+    'content-type': 'application/json',
+    authorization: 'Bearer admin-token',
+  };
+  const productId = 'prod_http_test';
+  const baseProduct = {
+    name: 'HTTP Test Product',
+    sku: 'XL-HTTP-001',
+    slug: 'http-test-product',
+    departmentId: 'dept-couples',
+    subcategory: 'Test',
+    shortDescription: 'Created by automated test',
+    description: 'Automated test product',
+    price: 320,
+    orderMode: 'standard',
+    availability: 'available',
+    images: [],
+    colours: [{ name: 'XL Navy', hex: '#17233C', fabricTone: 'dark' }],
+    sizes: ['Standard'],
+    personalisationEnabled: false,
+    personalisationFields: [],
+    leadTimeLabel: '2–4 working days',
+  };
+
+  // Save as draft: hidden from the public catalogue.
+  const draftRes = await fetch(`${baseUrl}/api/admin/products/${productId}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ product: { ...baseProduct, status: 'draft' }, cost: { unitCost: 150 } }),
+  });
+  assert.equal(draftRes.status, 200);
+  let bootstrap = (await (await fetch(`${baseUrl}/api/store/bootstrap`)).json()) as any;
+  assert.equal(bootstrap.products.some((p: any) => p.id === productId), false);
+  assert.equal(JSON.stringify(bootstrap).includes('"unitCost"'), false);
+
+  // Publish with an uploaded image and flat promotional pricing.
+  const upload = await fetch(`${baseUrl}/api/uploads/product-image`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ dataBase64: `data:image/png;base64,${PNG_1X1}` }),
+  });
+  const { url: imageUrl } = (await upload.json()) as { url: string };
+  const publishRes = await fetch(`${baseUrl}/api/admin/products/${productId}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      product: { ...baseProduct, status: 'published', price: 400, promotionalPrice: 320, images: [imageUrl] },
+    }),
+  });
+  assert.equal(publishRes.status, 200);
+  bootstrap = (await (await fetch(`${baseUrl}/api/store/bootstrap`)).json()) as any;
+  const visible = bootstrap.products.find((p: any) => p.id === productId);
+  assert.ok(visible);
+  assert.equal(visible.promotionalPrice, 320);
+  assert.deepEqual(visible.images, [imageUrl]);
+
+  // Logo settings accept uploaded URLs and reject unsafe schemes.
+  const logoBad = await fetch(`${baseUrl}/api/admin/settings`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ publicConfig: { logoUrl: 'javascript:alert(1)' } }),
+  });
+  assert.equal(logoBad.status, 400);
+  const logoSaved = await fetch(`${baseUrl}/api/admin/settings`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ publicConfig: { logoUrl: imageUrl, faviconUrl: imageUrl } }),
+  });
+  assert.equal(logoSaved.status, 200);
+  bootstrap = (await (await fetch(`${baseUrl}/api/store/bootstrap`)).json()) as any;
+  assert.equal(bootstrap.publicConfig.logoUrl, imageUrl);
+  assert.equal(bootstrap.publicConfig.faviconUrl, imageUrl);
+
+  // Create an order referencing the product, then confirm checkout price.
+  const orderRes = await fetch(`${baseUrl}/api/orders/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      customerName: 'HTTP Product Buyer',
+      customerEmail: 'http-product@example.co.za',
+      customerPhone: '082 555 0000',
+      fulfillmentMethod: 'collection',
+      termsAccepted: true,
+      personalisationPolicyAccepted: true,
+      items: [{ productId, quantity: 1, selectedColour: 'XL Navy', selectedSize: 'Standard' }],
+    }),
+  });
+  assert.equal(orderRes.status, 201);
+  const orderBody = (await orderRes.json()) as any;
+  assert.equal(orderBody.order.items[0].unitPrice, 320);
+  assert.equal(orderBody.order.subtotal, 320);
+
+  // Delete is blocked while the order references the product.
+  const blockedDelete = await fetch(`${baseUrl}/api/admin/products/${productId}`, {
+    method: 'DELETE',
+    headers,
+  });
+  assert.equal(blockedDelete.status, 409);
+
+  // Archive hides it; historical order remains intact.
+  const archiveRes = await fetch(`${baseUrl}/api/admin/products/${productId}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      product: { ...baseProduct, status: 'published', price: 400, promotionalPrice: 320, availability: 'archived', images: [imageUrl] },
+    }),
+  });
+  assert.equal(archiveRes.status, 200);
+  bootstrap = (await (await fetch(`${baseUrl}/api/store/bootstrap`)).json()) as any;
+  assert.equal(bootstrap.products.some((p: any) => p.id === productId), false);
+
+  // A separate, unreferenced product can be permanently deleted.
+  const tempId = 'prod_http_temp';
+  const tempSave = await fetch(`${baseUrl}/api/admin/products/${tempId}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ product: { ...baseProduct, name: 'Temporary Product', status: 'draft' } }),
+  });
+  assert.equal(tempSave.status, 200);
+  const tempDelete = await fetch(`${baseUrl}/api/admin/products/${tempId}`, {
+    method: 'DELETE',
+    headers,
+  });
+  assert.equal(tempDelete.status, 200);
+});
+

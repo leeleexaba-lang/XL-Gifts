@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { AppRoute, Department, Product, PublicStoreConfig } from '../types/domain';
+import { getEffectivePrice, isProductVisibleOnStorefront } from '../utils/commerce';
 import { ProductCard } from './ProductCard';
 
 interface ShopPageProps {
@@ -48,7 +49,7 @@ export function ShopPage({
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products
-      .filter((p) => p.availability !== 'archived')
+      .filter((p) => isProductVisibleOnStorefront(p))
       .filter((p) => (!currentDepartment ? true : p.departmentId === currentDepartment.id))
       .filter((p) =>
         selectedSubcategory === 'all'
@@ -71,8 +72,8 @@ export function ShopPage({
         );
       })
       .sort((a, b) => {
-        if (sortBy === 'price_asc') return a.price - b.price;
-        if (sortBy === 'price_desc') return b.price - a.price;
+        if (sortBy === 'price_asc') return getEffectivePrice(a) - getEffectivePrice(b);
+        if (sortBy === 'price_desc') return getEffectivePrice(b) - getEffectivePrice(a);
         if (sortBy === 'name_asc') return a.name.localeCompare(b.name);
         return Number(b.featured) - Number(a.featured) || Number(b.bestSeller) - Number(a.bestSeller);
       });
@@ -138,7 +139,7 @@ export function ShopPage({
             setSelectedSubcategory('all');
             onNavigate({ page: 'shop' });
           }}
-          className={`px-3.5 py-2 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+          className={`px-3.5 min-h-[44px] inline-flex items-center text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
             !currentDepartment
               ? 'bg-[#17233C] text-white'
               : 'bg-[#F3F4F6] text-[#17233C] hover:bg-[#E5E7EB]'
@@ -154,7 +155,7 @@ export function ShopPage({
               setSelectedSubcategory('all');
               onNavigate({ page: 'shop', departmentSlug: dept.slug });
             }}
-            className={`px-3.5 py-2 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`px-3.5 min-h-[44px] inline-flex items-center text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               currentDepartment?.id === dept.id
                 ? 'bg-[#17233C] text-white'
                 : 'bg-[#F3F4F6] text-[#17233C] hover:bg-[#E5E7EB]'
@@ -172,7 +173,7 @@ export function ShopPage({
           <button
             type="button"
             onClick={() => setSelectedSubcategory('all')}
-            className={`cursor-pointer ${
+            className={`inline-flex items-center min-h-[40px] cursor-pointer ${
               selectedSubcategory === 'all'
                 ? 'text-[#17233C] font-semibold underline underline-offset-4 decoration-[#A9894C]'
                 : 'text-slate-600 hover:text-[#17233C]'
@@ -185,7 +186,7 @@ export function ShopPage({
               key={sub}
               type="button"
               onClick={() => setSelectedSubcategory(sub)}
-              className={`cursor-pointer ${
+              className={`inline-flex items-center min-h-[40px] cursor-pointer ${
                 selectedSubcategory === sub
                   ? 'text-[#17233C] font-semibold underline underline-offset-4 decoration-[#A9894C]'
                   : 'text-slate-600 hover:text-[#17233C]'
@@ -214,14 +215,14 @@ export function ShopPage({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search towels, robes, SKU…"
-              className="w-full pl-10 pr-8 py-2.5 bg-white border border-[#D1D5DB] text-[14px] text-[#17233C] min-h-[42px]"
+              className="w-full pl-10 pr-10 py-2.5 bg-white border border-[#D1D5DB] text-[14px] text-[#17233C] min-h-[44px]"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
                 aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#17233C] cursor-pointer"
+                className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-10 h-10 text-slate-400 hover:text-[#17233C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -237,7 +238,7 @@ export function ShopPage({
               id="shop-mode-filter"
               value={modeFilter}
               onChange={(e) => setModeFilter(e.target.value as ModeFilter)}
-              className="border border-[#D1D5DB] bg-white px-3 py-2.5 text-[13px] text-[#17233C] min-h-[42px]"
+              className="border border-[#D1D5DB] bg-white px-3 py-2.5 text-[13px] text-[#17233C] min-h-[44px]"
             >
               <option value="all">All product types</option>
               <option value="personalised">Personalisable (Pre-order)</option>
@@ -259,7 +260,7 @@ export function ShopPage({
               id="shop-sort"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="border border-[#D1D5DB] bg-white px-3 py-2.5 text-[13px] text-[#17233C] min-h-[42px]"
+              className="border border-[#D1D5DB] bg-white px-3 py-2.5 text-[13px] text-[#17233C] min-h-[44px]"
             >
               <option value="featured">Featured</option>
               <option value="price_asc">Price: Low to High</option>

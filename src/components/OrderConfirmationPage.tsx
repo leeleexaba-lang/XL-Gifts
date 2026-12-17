@@ -6,12 +6,14 @@ import {
   OrderProof,
   OrderRecord,
   OrderStatus,
+  Product,
   PublicStoreConfig,
 } from '../types/domain';
-import { formatZar } from '../utils/commerce';
+import { formatPersonalisationFieldLabel, formatZar } from '../utils/commerce';
 
 interface OrderConfirmationPageProps {
   order: OrderRecord;
+  products: Product[];
   banking: BankingConfig;
   config: PublicStoreConfig;
   onStatusUpdated: (status: OrderStatus, proof?: OrderProof) => void;
@@ -20,6 +22,7 @@ interface OrderConfirmationPageProps {
 
 export function OrderConfirmationPage({
   order,
+  products,
   banking,
   config,
   onStatusUpdated,
@@ -146,7 +149,10 @@ export function OrderConfirmationPage({
         it.selectedColour || it.selectedSize
           ? `  Variant: ${[it.selectedColour, it.selectedSize].filter(Boolean).join(' / ')}`
           : '',
-        ...Object.entries(it.personalisation).map(([k, v]) => `  ${k.replace(/_/g, ' ')}: ${v}`),
+        ...Object.entries(it.personalisation).map(
+          ([k, v]) =>
+            `  ${formatPersonalisationFieldLabel(products, it.productId, k)}: ${v}`,
+        ),
       ]),
       ``,
       `TOTALS (ZAR)`,
@@ -213,7 +219,7 @@ export function OrderConfirmationPage({
           <button
             type="button"
             onClick={downloadConfirmationTxt}
-            className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#17233C]/25 text-[13px] font-medium text-[#17233C] hover:border-[#17233C] cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 min-h-[44px] border border-[#17233C]/25 text-[13px] font-medium text-[#17233C] hover:border-[#17233C] cursor-pointer"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             <span>Download Receipt</span>
@@ -221,7 +227,7 @@ export function OrderConfirmationPage({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#17233C]/25 text-[13px] font-medium text-[#17233C] hover:border-[#17233C] cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 min-h-[44px] border border-[#17233C]/25 text-[13px] font-medium text-[#17233C] hover:border-[#17233C] cursor-pointer"
           >
             <Printer className="w-4 h-4" aria-hidden="true" />
             <span>Print</span>
@@ -254,7 +260,7 @@ export function OrderConfirmationPage({
             <button
               type="button"
               onClick={() => copyText('amount', String(order.depositRequired))}
-              className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-[12px] text-white cursor-pointer"
+              className="no-print inline-flex items-center gap-1.5 px-3 min-h-[44px] bg-white/10 hover:bg-white/20 text-[12px] text-white cursor-pointer"
             >
               {copiedField === 'amount' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedField === 'amount' ? 'Copied' : 'Copy amount'}</span>
@@ -271,7 +277,7 @@ export function OrderConfirmationPage({
             <button
               type="button"
               onClick={() => copyText('ref', order.orderNumber)}
-              className="no-print inline-flex items-center gap-1.5 px-4 py-2 bg-white text-[#17233C] text-[12px] font-semibold hover:bg-[#F6F7F8] cursor-pointer"
+              className="no-print inline-flex items-center gap-1.5 px-3.5 min-h-[44px] bg-white text-[#17233C] text-[12px] font-semibold hover:bg-[#F6F7F8] cursor-pointer shrink-0"
             >
               {copiedField === 'ref' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedField === 'ref' ? 'Reference Copied' : 'Copy Reference'}</span>
@@ -304,7 +310,7 @@ export function OrderConfirmationPage({
                 <button
                   type="button"
                   onClick={() => copyText('acc', banking.accountNumber)}
-                  className="no-print text-[12px] text-[#C6AB74] hover:underline cursor-pointer"
+                  className="no-print inline-flex items-center min-h-[44px] px-2 text-[12px] text-[#C6AB74] hover:underline cursor-pointer"
                 >
                   {copiedField === 'acc' ? 'Copied' : 'Copy account'}
                 </button>
@@ -363,14 +369,14 @@ export function OrderConfirmationPage({
                 value={uploadNote}
                 onChange={(e) => setUploadNote(e.target.value)}
                 placeholder="e.g. Paid via FNB Instant EFT"
-                className="w-full bg-white border border-[#D1D5DB] px-3 py-2 text-[13px]"
+                className="w-full bg-white border border-[#D1D5DB] px-3 min-h-[44px] text-[13px]"
               />
             </div>
 
             <button
               type="submit"
               disabled={!file || uploading}
-              className="w-full py-3 bg-[#17233C] text-white text-[13px] font-medium hover:bg-[#10192C] disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[44px] px-4 bg-[#17233C] text-white text-[13px] font-medium hover:bg-[#10192C] disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Upload className="w-4 h-4" aria-hidden="true" />
               <span>{uploading ? 'Uploading securely…' : 'Submit Proof of Payment'}</span>
@@ -411,7 +417,7 @@ export function OrderConfirmationPage({
                 <button
                   type="button"
                   onClick={() => copyText('code', order.trackingCodePlain || '')}
-                  className="text-[11px] font-medium text-[#17233C] hover:underline cursor-pointer"
+                  className="inline-flex items-center min-h-[44px] px-2 text-[12px] font-medium text-[#17233C] hover:underline cursor-pointer"
                 >
                   {copiedField === 'code' ? 'Copied' : 'Copy'}
                 </button>
@@ -482,7 +488,9 @@ export function OrderConfirmationPage({
                   <div className="mt-1 text-[12px] text-slate-600 space-y-0.5">
                     {Object.entries(item.personalisation).map(([k, v]) => (
                       <p key={k}>
-                        <span className="text-slate-400">{k.replace(/_/g, ' ')}:</span>{' '}
+                        <span className="text-slate-400">
+                          {formatPersonalisationFieldLabel(products, item.productId, k)}:
+                        </span>{' '}
                         <span className="text-[#17233C] font-medium">{v}</span>
                       </p>
                     ))}
@@ -535,14 +543,14 @@ export function OrderConfirmationPage({
         <button
           type="button"
           onClick={() => onNavigate({ page: 'track', orderNumber: order.orderNumber })}
-          className="px-6 py-3 bg-[#17233C] text-white text-[14px] font-medium hover:bg-[#10192C] cursor-pointer"
+          className="px-6 min-h-[48px] bg-[#17233C] text-white text-[14px] font-medium hover:bg-[#10192C] cursor-pointer"
         >
           Go to Order Tracking
         </button>
         <button
           type="button"
           onClick={() => onNavigate({ page: 'shop' })}
-          className="text-[14px] font-medium text-[#17233C] hover:underline cursor-pointer"
+          className="inline-flex items-center min-h-[44px] text-[14px] font-medium text-[#17233C] hover:underline cursor-pointer"
         >
           Continue browsing store
         </button>

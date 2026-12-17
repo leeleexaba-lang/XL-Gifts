@@ -7,12 +7,18 @@ import {
   OrderPayment,
   OrderRecord,
   OrderStatus,
+  Product,
 } from '../../types/domain';
-import { formatZar, renderTemplateText } from '../../utils/commerce';
+import {
+  formatPersonalisationFieldLabel,
+  formatZar,
+  renderTemplateText,
+} from '../../utils/commerce';
 import { generateId } from '../../utils/crypto';
 
 interface AdminOrdersTabProps {
   orders: OrderRecord[];
+  products: Product[];
   templates: EmailTemplate[];
   banking: BankingConfig;
   adminToken: string;
@@ -36,6 +42,7 @@ interface AdminOrdersTabProps {
 
 export function AdminOrdersTab({
   orders,
+  products,
   templates,
   banking,
   adminToken,
@@ -267,7 +274,7 @@ export function AdminOrdersTab({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search XL-000001, customer name, email…"
-            className="w-full pl-9 pr-3 py-2 bg-white border border-[#D1D5DB] text-[13px]"
+            className="w-full pl-9 pr-3 bg-white border border-[#D1D5DB] text-[13px] min-h-[44px]"
           />
         </div>
         <div className="flex items-center gap-2">
@@ -278,7 +285,7 @@ export function AdminOrdersTab({
             id="ord-status-filter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="border border-[#D1D5DB] bg-white px-3 py-2 text-[13px]"
+            className="border border-[#D1D5DB] bg-white px-3 py-2 text-[13px] min-h-[44px]"
           >
             <option value="all">All ({orders.length})</option>
             {ORDER_STATUSES.map((st) => (
@@ -303,57 +310,46 @@ export function AdminOrdersTab({
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* Orders Table */}
-          <div className="xl:col-span-5 bg-white border border-[#E5E7EB] overflow-x-auto">
-            <table className="w-full text-left text-[12px]">
-              <thead className="bg-[#F6F7F8] border-b border-[#E5E7EB] text-slate-500">
-                <tr>
-                  <th className="py-2.5 px-3 font-medium">Order</th>
-                  <th className="py-2.5 px-3 font-medium">Customer</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Total / Paid</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ECEEF1]">
-                {filtered.map((order) => (
-                  <tr
-                    key={order.id}
-                    onClick={() => openOrder(order)}
-                    className={`cursor-pointer transition-colors ${
-                      selected?.id === order.id ? 'bg-[#EFF3F0]' : 'hover:bg-[#FAFAFB]'
-                    }`}
-                  >
-                    <td className="py-3 px-3 align-top">
-                      <p className="font-mono font-semibold text-[#17233C]">{order.orderNumber}</p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">{order.status}</p>
-                      {order.isSample && (
-                        <p className="text-[10px] text-[#A9894C]">Pre-launch / Sample bank</p>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 align-top">
-                      <p className="font-medium text-[#17233C] truncate max-w-[140px]">
-                        {order.customerName}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        {new Date(order.createdAtIso).toLocaleDateString('en-ZA')}
-                      </p>
-                    </td>
-                    <td className="py-3 px-3 align-top text-right tabular-nums">
-                      <p className="font-semibold text-[#17233C]">{formatZar(order.total)}</p>
-                      <p className="text-[11px] text-[#5E7866]">
-                        Paid {formatZar(order.amountPaid)}
-                      </p>
-                    </td>
-                  </tr>
-                ))}
-                {filtered.length === 0 && (
-                  <tr>
-                    <td colSpan={3} className="py-8 text-center text-slate-500">
-                      No orders match your filter.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          {/* Orders List (responsive cards — no horizontal overflow) */}
+          <div className="xl:col-span-5 bg-white border border-[#E5E7EB] divide-y divide-[#ECEEF1] max-h-[70vh] xl:max-h-[80vh] overflow-y-auto">
+            {filtered.map((order) => (
+              <button
+                key={order.id}
+                type="button"
+                onClick={() => openOrder(order)}
+                aria-pressed={selected?.id === order.id}
+                className={`w-full text-left px-3 py-3 min-h-[64px] cursor-pointer transition-colors ${
+                  selected?.id === order.id ? 'bg-[#EFF3F0]' : 'hover:bg-[#FAFAFB]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3 text-[12px]">
+                  <div className="min-w-0">
+                    <p className="font-mono font-semibold text-[13px] text-[#17233C]">
+                      {order.orderNumber}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{order.status}</p>
+                    {order.isSample && (
+                      <p className="text-[10px] text-[#A9894C]">Pre-launch / Sample bank</p>
+                    )}
+                  </div>
+                  <div className="text-right tabular-nums shrink-0">
+                    <p className="font-semibold text-[#17233C]">{formatZar(order.total)}</p>
+                    <p className="text-[11px] text-[#5E7866]">
+                      Paid {formatZar(order.amountPaid)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-slate-500">
+                  <span className="truncate">{order.customerName}</span>
+                  <span className="shrink-0">{new Date(order.createdAtIso).toLocaleDateString('en-ZA')}</span>
+                </div>
+              </button>
+            ))}
+            {filtered.length === 0 && (
+              <p className="py-8 px-4 text-center text-[12px] text-slate-500">
+                No orders match your filter.
+              </p>
+            )}
           </div>
 
           {/* Selected Order Full Management Workspace */}
@@ -364,13 +360,13 @@ export function AdminOrdersTab({
                 update status.
               </div>
             ) : (
-              <div className="bg-white border border-[#E5E7EB] p-6 space-y-6">
+              <div className="bg-white border border-[#E5E7EB] p-4 sm:p-6 space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-[#ECEEF1]">
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-mono text-[18px] font-bold text-[#17233C]">
                       {selected.orderNumber}
                     </p>
-                    <p className="text-[13px] text-slate-600 mt-0.5">
+                    <p className="text-[13px] text-slate-600 mt-0.5 break-words">
                       {selected.customerName} · {selected.customerEmail} · {selected.customerPhone}
                     </p>
                     <p className="text-[12px] text-slate-500 mt-0.5">
@@ -385,7 +381,7 @@ export function AdminOrdersTab({
                         type="button"
                         onClick={handleIssueBalanceRequest}
                         disabled={metaBusy}
-                        className="px-3 py-1.5 bg-[#A9894C] text-white text-[12px] font-medium hover:opacity-90 cursor-pointer"
+                        className="px-4 min-h-[44px] bg-[#A9894C] text-white text-[12px] font-medium hover:opacity-90 cursor-pointer"
                       >
                         Request Final Balance
                       </button>
@@ -450,7 +446,9 @@ export function AdminOrdersTab({
                           </p>
                           {Object.entries(it.personalisation).map(([k, v]) => (
                             <p key={k} className="text-slate-700">
-                              <span className="text-slate-400">{k.replace(/_/g, ' ')}:</span>{' '}
+                              <span className="text-slate-400">
+                                {formatPersonalisationFieldLabel(products, it.productId, k)}:
+                              </span>{' '}
                               <strong>{v}</strong>
                             </p>
                           ))}
@@ -485,7 +483,7 @@ export function AdminOrdersTab({
                           <button
                             type="button"
                             onClick={() => void viewProofAuthenticated(p.fileId, p.fileName, p.mimeType)}
-                            className="text-[#17233C] font-medium hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                            className="inline-flex items-center min-h-[44px] px-2 text-[#17233C] font-medium hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             View File
                           </button>
@@ -512,7 +510,7 @@ export function AdminOrdersTab({
                       <select
                         value={payType}
                         onChange={(e) => setPayType(e.target.value as typeof payType)}
-                        className="w-full bg-white border border-[#D1D5DB] px-2 py-1.5 text-[12px]"
+                        className="w-full bg-white border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       >
                         <option value="deposit">Deposit</option>
                         <option value="balance">Final Balance</option>
@@ -528,7 +526,7 @@ export function AdminOrdersTab({
                         min="0.01"
                         value={payAmount}
                         onChange={(e) => setPayAmount(e.target.value)}
-                        className="w-full bg-white border border-[#D1D5DB] px-2 py-1.5 text-[12px] tabular-nums"
+                        className="w-full bg-white border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px] tabular-nums"
                       />
                     </div>
                     <div>
@@ -537,7 +535,7 @@ export function AdminOrdersTab({
                         type="date"
                         value={payDate}
                         onChange={(e) => setPayDate(e.target.value)}
-                        className="w-full bg-white border border-[#D1D5DB] px-2 py-1.5 text-[12px]"
+                        className="w-full bg-white border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       />
                     </div>
                     <div>
@@ -546,7 +544,7 @@ export function AdminOrdersTab({
                         type="text"
                         value={payMethod}
                         onChange={(e) => setPayMethod(e.target.value)}
-                        className="w-full bg-white border border-[#D1D5DB] px-2 py-1.5 text-[12px]"
+                        className="w-full bg-white border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       />
                     </div>
                   </div>
@@ -556,20 +554,20 @@ export function AdminOrdersTab({
                       value={payRef}
                       onChange={(e) => setPayRef(e.target.value)}
                       placeholder="Bank statement reference"
-                      className="bg-white border border-[#D1D5DB] px-2.5 py-1.5 text-[12px]"
+                      className="bg-white border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                     />
                     <input
                       type="text"
                       value={payNote}
                       onChange={(e) => setPayNote(e.target.value)}
                       placeholder="Optional verification note"
-                      className="bg-white border border-[#D1D5DB] px-2.5 py-1.5 text-[12px]"
+                      className="bg-white border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={payBusy}
-                    className="px-4 py-2 bg-[#17233C] text-white text-[12px] font-medium hover:bg-[#10192C] disabled:opacity-60 cursor-pointer"
+                    className="px-5 min-h-[44px] bg-[#17233C] text-white text-[12px] font-medium hover:bg-[#10192C] disabled:opacity-60 cursor-pointer"
                   >
                     {payBusy
                       ? 'Saving…'
@@ -594,7 +592,7 @@ export function AdminOrdersTab({
                       <select
                         name="status"
                         defaultValue={selected.status}
-                        className="w-full bg-white border border-[#D1D5DB] px-2.5 py-2 text-[12px]"
+                        className="w-full bg-white border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       >
                         {ORDER_STATUSES.map((st) => (
                           <option key={st} value={st}>
@@ -613,7 +611,7 @@ export function AdminOrdersTab({
                         step="0.01"
                         min="0"
                         defaultValue={selected.supplierCost}
-                        className="w-full border border-[#D1D5DB] px-2.5 py-2 text-[12px] tabular-nums"
+                        className="w-full border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px] tabular-nums"
                       />
                     </div>
                     <div>
@@ -626,7 +624,7 @@ export function AdminOrdersTab({
                         step="0.01"
                         min="0"
                         defaultValue={selected.actualDeliveryCost}
-                        className="w-full border border-[#D1D5DB] px-2.5 py-2 text-[12px] tabular-nums"
+                        className="w-full border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px] tabular-nums"
                       />
                     </div>
                   </div>
@@ -639,7 +637,7 @@ export function AdminOrdersTab({
                         name="supplierTracking"
                         type="text"
                         defaultValue={selected.supplierTracking || ''}
-                        className="w-full border border-[#D1D5DB] px-2.5 py-2 text-[12px]"
+                        className="w-full border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       />
                     </div>
                     <div>
@@ -650,7 +648,7 @@ export function AdminOrdersTab({
                         name="estimatedCompletion"
                         type="text"
                         defaultValue={selected.estimatedCompletion || ''}
-                        className="w-full border border-[#D1D5DB] px-2.5 py-2 text-[12px]"
+                        className="w-full border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       />
                     </div>
                   </div>
@@ -663,7 +661,7 @@ export function AdminOrdersTab({
                         name="publicNote"
                         rows={2}
                         defaultValue={selected.publicNote || ''}
-                        className="w-full border border-[#D1D5DB] px-2.5 py-1.5 text-[12px]"
+                        className="w-full border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       />
                     </div>
                     <div>
@@ -674,14 +672,14 @@ export function AdminOrdersTab({
                         name="internalNotes"
                         rows={2}
                         defaultValue={selected.internalNotes || ''}
-                        className="w-full border border-[#D1D5DB] px-2.5 py-1.5 text-[12px]"
+                        className="w-full border border-[#D1D5DB] px-2.5 min-h-[44px] text-[12px]"
                       />
                     </div>
                   </div>
                   <button
                     type="submit"
                     disabled={metaBusy}
-                    className="px-4 py-2 border border-[#17233C] text-[#17233C] text-[12px] font-medium hover:bg-[#17233C] hover:text-white transition-colors cursor-pointer"
+                    className="px-5 min-h-[44px] border border-[#17233C] text-[#17233C] text-[12px] font-medium hover:bg-[#17233C] hover:text-white transition-colors cursor-pointer"
                   >
                     {metaBusy ? 'Saving…' : 'Save Order Changes'}
                   </button>
@@ -698,7 +696,7 @@ export function AdminOrdersTab({
                         value={selectedTplId}
                         onChange={(e) => setSelectedTplId(e.target.value)}
                         aria-label="Select notification template"
-                        className="border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[12px]"
+                        className="border border-[#D1D5DB] bg-white px-2.5 min-h-[44px] text-[12px]"
                       >
                         {templates.map((t) => (
                           <option key={t.id} value={t.id}>
@@ -725,7 +723,7 @@ export function AdminOrdersTab({
                             `Subject: ${renderedTemplate.subject}\n\n${renderedTemplate.body}`,
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D1D5DB] hover:border-[#17233C] cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] border border-[#D1D5DB] hover:border-[#17233C] cursor-pointer"
                       >
                         {copiedMsg === 'email' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                         <span>{copiedMsg === 'email' ? 'Copied Email' : 'Copy Email'}</span>
@@ -733,14 +731,14 @@ export function AdminOrdersTab({
                       <button
                         type="button"
                         onClick={() => void copyStr('wa', renderedTemplate.whatsappBody)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D1D5DB] hover:border-[#17233C] cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] border border-[#D1D5DB] hover:border-[#17233C] cursor-pointer"
                       >
                         {copiedMsg === 'wa' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                         <span>{copiedMsg === 'wa' ? 'Copied WhatsApp' : 'Copy WhatsApp'}</span>
                       </button>
                       <a
                         href={`mailto:${encodeURIComponent(selected.customerEmail)}?subject=${encodeURIComponent(renderedTemplate.subject)}&body=${encodeURIComponent(renderedTemplate.body)}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D1D5DB] hover:border-[#17233C] text-[#17233C]"
+                        className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] border border-[#D1D5DB] hover:border-[#17233C] text-[#17233C]"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>Open Mail Draft</span>
@@ -786,7 +784,7 @@ export function AdminOrdersTab({
                   URL.revokeObjectURL(proofPreview.blobUrl);
                   setProofPreview(null);
                 }}
-                className="p-1 text-slate-500 hover:text-[#17233C] cursor-pointer"
+                className="inline-flex items-center justify-center w-11 h-11 text-slate-500 hover:text-[#17233C] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

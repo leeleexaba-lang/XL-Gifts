@@ -5,16 +5,19 @@ import {
   OrderLookupRecord,
   OrderProof,
   OrderStatus,
+  Product,
   PublicStoreConfig,
 } from '../types/domain';
 import {
   buildCustomerTrackingStage,
+  formatPersonalisationFieldLabel,
   formatZar,
   isOrderNumberFormat,
 } from '../utils/commerce';
 
 interface TrackOrderPageProps {
   initialOrderNumber?: string;
+  products: Product[];
   config: PublicStoreConfig;
   defaultBanking: BankingConfig;
 }
@@ -31,6 +34,7 @@ const MILESTONES = [
 
 export function TrackOrderPage({
   initialOrderNumber,
+  products,
   config,
   defaultBanking,
 }: TrackOrderPageProps) {
@@ -308,7 +312,7 @@ export function TrackOrderPage({
                     </>
                   )}
                 </div>
-                <h2 className="font-display text-[24px] font-bold text-[#17233C]">
+                <h2 className="font-display text-[22px] sm:text-[24px] font-bold text-[#17233C] break-words">
                   {result.lookup.status}
                 </h2>
                 <p className="text-[14px] text-slate-600 mt-1">{stage.summary}</p>
@@ -327,8 +331,8 @@ export function TrackOrderPage({
 
             {/* Clean Milestone Progress Bar */}
             {stage.stepIndex >= 0 && (
-              <div className="overflow-x-auto pb-2">
-                <ol className="grid grid-cols-7 gap-2 min-w-[600px]">
+              <div className="pb-2">
+                <ol className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-x-3 gap-y-4">
                   {MILESTONES.map((label, idx) => {
                     const done = idx < stage.stepIndex;
                     const active = idx === stage.stepIndex;
@@ -403,7 +407,7 @@ export function TrackOrderPage({
           {/* Deposit or Outstanding Balance Payment & Proof Upload */}
           {needsPaymentAction && (
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-6 bg-[#17233C] text-white p-6 space-y-4">
+              <div className="lg:col-span-6 bg-[#17233C] text-white p-4 sm:p-6 space-y-4">
                 <p className="text-[11px] tracking-[0.14em] text-[#C6AB74] font-medium">
                   {result.lookup.amountPaid >= result.lookup.depositRequired
                     ? 'OUTSTANDING BALANCE PAYMENT (EFT)'
@@ -426,7 +430,7 @@ export function TrackOrderPage({
                       setCopied(true);
                       setTimeout(() => setCopied(false), 1800);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-[#17233C] text-[12px] font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] bg-white text-[#17233C] text-[12px] font-medium cursor-pointer shrink-0"
                   >
                     {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copied ? 'Copied' : 'Copy'}</span>
@@ -454,7 +458,7 @@ export function TrackOrderPage({
 
               <form
                 onSubmit={handleProofUpload}
-                className="lg:col-span-6 border border-[#E5E7EB] bg-[#F6F7F8] p-6 space-y-4"
+                className="lg:col-span-6 border border-[#E5E7EB] bg-[#F6F7F8] p-4 sm:p-6 space-y-4"
               >
                 <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
                   Upload{' '}
@@ -479,12 +483,12 @@ export function TrackOrderPage({
                   value={proofNote}
                   onChange={(e) => setProofNote(e.target.value)}
                   placeholder="Optional reference note…"
-                  className="w-full bg-white border border-[#D1D5DB] px-3 py-2 text-[13px]"
+                  className="w-full bg-white border border-[#D1D5DB] px-3 min-h-[44px] text-[13px]"
                 />
                 <button
                   type="submit"
                   disabled={!proofFile || uploading}
-                  className="w-full py-2.5 bg-[#17233C] text-white text-[13px] font-medium hover:bg-[#10192C] disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[44px] px-4 bg-[#17233C] text-white text-[13px] font-medium hover:bg-[#10192C] disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Upload className="w-4 h-4" aria-hidden="true" />
                   <span>{uploading ? 'Uploading…' : 'Upload Proof'}</span>
@@ -530,7 +534,9 @@ export function TrackOrderPage({
                     </p>
                     {Object.entries(item.personalisation).map(([k, v]) => (
                       <p key={k} className="text-[12px] text-slate-600">
-                        <span className="text-slate-400">{k.replace(/_/g, ' ')}:</span>{' '}
+                        <span className="text-slate-400">
+                          {formatPersonalisationFieldLabel(products, item.productId, k)}:
+                        </span>{' '}
                         <span className="text-[#17233C] font-medium">{v}</span>
                       </p>
                     ))}

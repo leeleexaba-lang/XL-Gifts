@@ -6,7 +6,12 @@ import {
   calculateLineDeposit,
   computeInventoryAdjustment,
   computeOrderMetrics,
+  formatPersonalisationFieldLabel,
   formatZar,
+  getEffectivePrice,
+  getProductPricingSummary,
+  isProductPublished,
+  isProductVisibleOnStorefront,
   isSafeUrl,
   isValidEmail,
   isValidPhone,
@@ -239,4 +244,68 @@ test('validation helpers block unsafe URLs and mask customer emails', () => {
   assert.equal(renderTemplateText('Hi {{name}} — {{ref}}', { name: 'Lerato', ref: 'XL-000001' }), 'Hi Lerato — XL-000001');
   const csv = productsToInventoryCsv(DEFAULT_PRODUCTS.slice(0, 1), {});
   assert.ok(csv.includes('XL-CPL-001'));
+});
+
+test('product visibility treats legacy products as published but hides drafts and archived items', () => {
+  assert.equal(isProductPublished({}), true);
+  assert.equal(isProductPublished({ status: 'published' }), true);
+  assert.equal(isProductPublished({ status: 'draft' }), false);
+
+  assert.equal(isProductVisibleOnStorefront({ availability: 'available' }), true);
+  assert.equal(isProductVisibleOnStorefront({ status: 'draft', availability: 'available' }), false);
+  assert.equal(isProductVisibleOnStorefront({ status: 'published', availability: 'archived' }), false);
+  assert.equal(isProductVisibleOnStorefront({ availability: 'out_of_stock' }), true);
+});
+
+test('effective price uses a valid promotional price and ignores invalid or quote promos', () => {
+  assert.equal(getEffectivePrice({ price: 600, orderMode: 'personalised_preorder' }), 600);
+  assert.equal(
+    getEffectivePrice({ price: 600, promotionalPrice: 480, orderMode: 'personalised_preorder' }),
+    480,
+  );
+  // Promo must be lower than the retail price and positive.
+  assert.equal(getEffectivePrice({ price: 600, promotionalPrice: 700, orderMode: 'standard' }), 600);
+  assert.equal(getEffectivePrice({ price: 600, promotionalPrice: 0, orderMode: 'standard' }), 600);
+  assert.equal(getEffectivePrice({ price: 600, promotionalPrice: 480, orderMode: 'custom_quote' }), 600);
+});
+
+test('product pricing summary calculates promotion, deposit and balance on the effective price', () => {
+  const summary = getProductPricingSummary(
+    { price: 600, promotionalPrice: 480, orderMode: 'personalised_preorder', depositPercentage: 50 },
+    50,
+  );
+  assert.equal(summary.listPrice, 600);
+  assert.equal(summary.effectivePrice, 480);
+  assert.equal(summary.hasPromotion, true);
+  assert.equal(summary.discountAmount, 120);
+  assert.equal(summary.depositPercentage, 50);
+  assert.equal(summary.depositAmount, 240);
+  assert.equal(summary.balanceAmount, 240);
+
+  const standard = getProductPricingSummary({ price: 320, orderMode: 'standard' }, 50);
+  assert.equal(standard.hasPromotion, false);
+  assert.equal(standard.depositPercentage, 100);
+  assert.equal(standard.depositAmount, 320);
+  assert.equal(standard.balanceAmount, 0);
+});
+
+test('formatPersonalisationFieldLabel resolves product labels and falls back gracefully', () => {
+  const products = [
+    {
+      id: 'prod_1',
+      personalisationFields: [
+        { key: 'field_abc', label: 'Placement', type: 'select' as const, required: true },
+      ],
+    },
+  ];
+  assert.equal(
+    formatPersonalisationFieldLabel(products, 'prod_1', 'field_abc'),
+    'Placement',
+  );
+  assert.equal(
+    formatPersonalisationFieldLabel(products, 'prod_1', 'custom_name'),
+    'Custom Name',
+  );
+  assert.equal(formatPersonalisationFieldLabel(products, 'prod_missing', 'field_abc'), 'Field Abc');
+  assert.equal(formatPersonalisationFieldLabel(undefined, 'prod_1', 'field_abc'), 'Field Abc');
 });

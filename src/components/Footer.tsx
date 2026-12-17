@@ -1,5 +1,6 @@
 import { AppRoute, Department, LegalPage, PublicStoreConfig } from '../types/domain';
 import { isSafeUrl } from '../utils/commerce';
+import { StoreLogo } from './StoreLogo';
 
 interface FooterProps {
   config: PublicStoreConfig;
@@ -19,9 +20,13 @@ export function Footer({ config, departments, legalPages, onNavigate }: FooterPr
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10 lg:gap-12">
           {/* Column 1: Brand & Honest Sole-Proprietor Disclosure */}
           <div className="space-y-4">
-            <p className="font-display text-[19px] font-bold tracking-[0.14em] text-white">
-              {config.logoText || 'XL MEDIA'}
-            </p>
+            <StoreLogo
+              src={config.logoLightUrl}
+              alt={`${config.storeName || 'XL Media'} logo`}
+              fallbackText={config.logoText || 'XL MEDIA'}
+              imgClassName="h-10 w-auto max-w-[220px] object-contain"
+              textClassName="font-display text-[19px] font-bold tracking-[0.14em] text-white"
+            />
             <p className="text-[14px] text-white/75 leading-relaxed">
               {config.tagline}
             </p>

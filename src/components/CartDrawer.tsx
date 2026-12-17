@@ -86,7 +86,7 @@ export function CartDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close basket"
-            className="p-2 text-slate-500 hover:text-[#17233C] cursor-pointer"
+            className="inline-flex items-center justify-center w-11 h-11 text-slate-500 hover:text-[#17233C] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -126,6 +126,12 @@ export function CartDrawer({
                     standard Gauteng delivery.
                   </span>
                 )}
+                {config.collectionEnabled &&
+                  items.some((item) => item.collectionEligible === false) && (
+                    <span className="block mt-1 text-[#7A5A18]">
+                      Some items are courier-delivery only — scheduled collection is unavailable.
+                    </span>
+                  )}
               </div>
             )}
 
@@ -163,7 +169,7 @@ export function CartDrawer({
                           type="button"
                           aria-label={`Remove ${item.name} from basket`}
                           onClick={() => onRemoveItem(item.cartItemId)}
-                          className="p-1 text-slate-400 hover:text-red-700 shrink-0 cursor-pointer"
+                          className="inline-flex items-center justify-center w-11 h-11 -m-2 text-slate-400 hover:text-red-700 shrink-0 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -186,7 +192,7 @@ export function CartDrawer({
                             <button
                               type="button"
                               onClick={() => startEdit(item)}
-                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#17233C] hover:underline cursor-pointer"
+                              className="mt-1 inline-flex items-center gap-1 min-h-[40px] text-[12px] font-medium text-[#17233C] hover:underline cursor-pointer"
                             >
                               <Pencil className="w-3 h-3" aria-hidden="true" />
                               <span>Edit personalisation</span>
@@ -247,14 +253,14 @@ export function CartDrawer({
                             <button
                               type="button"
                               onClick={() => saveEdit(item)}
-                              className="px-3 py-1 bg-[#17233C] text-white text-[11px] font-medium cursor-pointer"
+                              className="px-4 min-h-[44px] bg-[#17233C] text-white text-[12px] font-medium cursor-pointer"
                             >
                               Save
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingId(null)}
-                              className="px-3 py-1 text-[11px] text-slate-600 hover:text-[#17233C] cursor-pointer"
+                              className="px-4 min-h-[44px] text-[12px] text-slate-600 hover:text-[#17233C] cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -268,20 +274,20 @@ export function CartDrawer({
                             type="button"
                             aria-label={`Decrease quantity of ${item.name}`}
                             onClick={() => onUpdateQuantity(item.cartItemId, item.quantity - 1)}
-                            className="w-7 h-7 flex items-center justify-center text-[#17233C] hover:bg-[#F6F7F8] cursor-pointer"
+                            className="w-11 h-11 flex items-center justify-center text-[#17233C] hover:bg-[#F6F7F8] cursor-pointer"
                           >
-                            <Minus className="w-3 h-3" />
+                            <Minus className="w-4 h-4" />
                           </button>
-                          <span className="w-7 text-center text-[12px] font-medium tabular-nums">
+                          <span className="w-8 text-center text-[13px] font-medium tabular-nums">
                             {item.quantity}
                           </span>
                           <button
                             type="button"
                             aria-label={`Increase quantity of ${item.name}`}
                             onClick={() => onUpdateQuantity(item.cartItemId, item.quantity + 1)}
-                            className="w-7 h-7 flex items-center justify-center text-[#17233C] hover:bg-[#F6F7F8] cursor-pointer"
+                            className="w-11 h-11 flex items-center justify-center text-[#17233C] hover:bg-[#F6F7F8] cursor-pointer"
                           >
-                            <Plus className="w-3 h-3" />
+                            <Plus className="w-4 h-4" />
                           </button>
                         </div>
 
@@ -336,7 +342,7 @@ export function CartDrawer({
                   onClose();
                   onNavigate({ page: 'checkout' });
                 }}
-                className="w-full py-3.5 bg-[#17233C] text-white text-[14px] font-medium hover:bg-[#10192C] transition-colors cursor-pointer"
+                className="w-full min-h-[48px] px-4 bg-[#17233C] text-white text-[14px] font-medium hover:bg-[#10192C] transition-colors cursor-pointer"
               >
                 Proceed to Guest Checkout
               </button>

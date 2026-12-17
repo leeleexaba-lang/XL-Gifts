@@ -33,6 +33,7 @@ export interface AppDependencies {
 const orderLimiter = new SlidingWindowRateLimiter(15 * 60 * 1000, 20);
 const trackLimiter = new SlidingWindowRateLimiter(10 * 60 * 1000, 40);
 const uploadLimiter = new SlidingWindowRateLimiter(15 * 60 * 1000, 15);
+const productImageLimiter = new SlidingWindowRateLimiter(15 * 60 * 1000, 120);
 const publicFormLimiter = new SlidingWindowRateLimiter(15 * 60 * 1000, 20);
 
 function clientIp(req: Request): string {
@@ -487,7 +488,7 @@ export function createApp(deps: AppDependencies): express.Express {
   app.post(
     '/api/uploads/product-image',
     admin.requireAdmin,
-    enforceLimit(uploadLimiter),
+    enforceLimit(productImageLimiter),
     asyncRoute(async (req, res) => {
       const { dataBase64 } = (req.body ?? {}) as { dataBase64?: string };
       const rawBase64 = String(dataBase64 ?? '').replace(/^data:[^;]+;base64,/, '');

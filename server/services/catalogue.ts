@@ -23,7 +23,18 @@ import {
   DEFAULT_PRODUCTS,
   DEFAULT_PUBLIC_CONFIG,
 } from '../../src/data/seedData.ts';
-import { computeInventoryAdjustment } from '../../src/utils/commerce.ts';
+import {
+  isProductVisibleOnStorefront,
+  isSafeUrl,
+  computeInventoryAdjustment,
+} from '../../src/utils/commerce.ts';
+
+const ORDER_MODES = new Set(['personalised_preorder', 'standard', 'custom_quote']);
+const AVAILABILITIES = new Set(['available', 'preorder', 'low_stock', 'out_of_stock', 'archived']);
+const FIELD_TYPES = new Set(['text', 'select', 'date', 'textarea', 'thread_colour']);
+const MONOGRAM_STYLES = new Set(['laurel', 'classic', 'script', 'minimal', 'none']);
+const HEX_COLOUR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const PRODUCT_ID_PATTERN = /^[a-zA-Z0-9_-]{1,80}$/;
 
 export interface StorefrontPayload {
   departments: Department[];
@@ -50,6 +61,114 @@ function merge<T extends { id: string }>(defaults: T, stored: Record<string, unk
 
 function bySortOrder(a: Department, b: Department): number {
   return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+}
+
+function cleanString(value: unknown, maxLength: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function readOptionalNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  return typeof value === 'number' || typeof value === 'string' ? Number(value) : Number.NaN;
+}
+
+function sanitiseStringList(input: unknown, maxItems: number, maxLength: number): string[] {
+  if (!Array.isArray(input)) return [];
+  const out: string[] = [];
+  for (const raw of input) {
+    if (out.length >= maxItems) break;
+    const value = cleanString(raw, maxLength);
+    if (value && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+function sanitiseColours(input: unknown): Product["colours"] {
+  if (!Array.isArray(input)) return [];
+  const out: Product["colours"] = [];
+  for (const raw of input.slice(0, 30)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as Record<string, unknown>;
+    const name = cleanString(entry.name, 80);
+    if (!name) continue;
+    const hexRaw = cleanString(entry.hex, 20);
+    const hex = HEX_COLOUR.test(hexRaw) ? hexRaw : '#17233C';
+    const toneRaw = cleanString(entry.fabricTone, 20);
+    const fabricTone =
+      toneRaw === 'dark' || toneRaw === 'light' || toneRaw === 'neutral' ? toneRaw : undefined;
+    out.push({ name, hex, ...(fabricTone ? { fabricTone } : {}) });
+  }
+  return out;
+}
+
+function sanitisePersonalisationFields(input: unknown): Product['personalisationFields'] {
+  if (!Array.isArray(input)) return [];
+  const out: Product['personalisationFields'] = [];
+  const seenKeys = new Set<string>();
+  for (const raw of input.slice(0, 40)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as Record<string, unknown>;
+    const label = cleanString(entry.label, 100);
+    if (!label) continue;
+
+    const baseKey =
+      cleanString(entry.key, 60)
+        .toLowerCase()
+        .replace(/[^a-z0-9_]+/g, '_')
+        .replace(/^_+|_+$/g, '') || `field_${out.length + 1}`;
+    let key = baseKey;
+    let suffix = 2;
+    while (seenKeys.has(key)) {
+      key = `${baseKey}_${suffix}`;
+      suffix += 1;
+    }
+    seenKeys.add(key);
+
+    const typeRaw = cleanString(entry.type, 30);
+    const type = (FIELD_TYPES.has(typeRaw) ? typeRaw : 'text') as Product['personalisationFields'][number]['type'];
+    const field: Product['personalisationFields'][number] = {
+      key,
+      label,
+      type,
+      required: entry.required === true,
+    };
+
+    if (type === 'text' || type === 'textarea' || type === 'date') {
+      const maxLength = readOptionalNumber(entry.maxLength);
+      if (maxLength !== undefined && Number.isFinite(maxLength)) {
+        field.maxLength = Math.min(300, Math.max(1, Math.floor(maxLength)));
+      }
+      const placeholder = cleanString(entry.placeholder, 200);
+      if (placeholder) field.placeholder = placeholder;
+    }
+
+    const helperText = cleanString(entry.helperText, 200);
+    if (helperText) field.helperText = helperText;
+
+    if (type === 'select') {
+      field.options = sanitiseStringList(entry.options, 50, 100);
+    }
+    if (type === 'thread_colour') {
+      const options = Array.isArray(entry.threadOptions) ? entry.threadOptions : [];
+      const threads: Array<{ name: string; hex: string }> = [];
+      for (const rawThread of options.slice(0, 30)) {
+        if (!rawThread || typeof rawThread !== 'object') continue;
+        const threadEntry = rawThread as Record<string, unknown>;
+        const name = cleanString(threadEntry.name, 80);
+        if (!name) continue;
+        const hexRaw = cleanString(threadEntry.hex, 20);
+        threads.push({ name, hex: HEX_COLOUR.test(hexRaw) ? hexRaw : '#A9894C' });
+      }
+      field.threadOptions = threads;
+    }
+
+    out.push(field);
+  }
+  return out;
 }
 
 export class CatalogueService {
@@ -106,7 +225,7 @@ export class CatalogueService {
 
     return {
       departments: departments.filter((dept) => dept.active).sort(bySortOrder),
-      products: products.filter((product) => product.availability !== 'archived'),
+      products: products.filter((product) => isProductVisibleOnStorefront(product)),
       publicConfig: merge(DEFAULT_PUBLIC_CONFIG, publicConfigRaw),
       bankingConfig: merge(DEFAULT_BANKING_CONFIG, bankingRaw),
       legalPages,
@@ -190,32 +309,192 @@ export class CatalogueService {
     );
   }
 
-  async saveProduct(product: Product, cost: ProductCost | undefined, actor: string): Promise<{ product: Product; cost: ProductCost | null }> {
-    if (!product || typeof product.name !== 'string' || !product.name.trim()) {
+  async saveProduct(
+    product: Product,
+    cost: ProductCost | undefined,
+    actor: string,
+  ): Promise<{ product: Product; cost: ProductCost | null }> {
+    if (!product || typeof product !== 'object') {
       throw new StoreError(400, 'Valid product payload required.');
     }
-    const id = String(product.id);
-    const clean = cleanData({ ...product, id, updatedAtIso: new Date().toISOString() });
+    const id = String(product.id ?? '').trim();
+    if (!PRODUCT_ID_PATTERN.test(id)) {
+      throw new StoreError(400, 'Valid product identifier required.');
+    }
 
-    await this.store.runTransaction(async (tx) => {
-      const existing = await tx.get(`products/${id}`);
-      tx.set(`products/${id}`, clean);
-      if (cost && typeof cost === 'object') {
-        tx.set(
-          `productCosts/${id}`,
-          cleanData({
-            productId: id,
-            supplierId: String(cost.supplierId ?? '').slice(0, 80),
-            supplierProductUrl: String(cost.supplierProductUrl ?? '').slice(0, 500),
-            supplierSku: String(cost.supplierSku ?? '').slice(0, 100),
-            unitCost: Math.max(0, Number(cost.unitCost) || 0),
-            estimatedShippingCost: Math.max(0, Number(cost.estimatedShippingCost) || 0),
-            notes: String(cost.notes ?? '').slice(0, 600),
-            updatedAtIso: new Date().toISOString(),
-          }),
+    const name = cleanString(product.name, 140);
+    if (!name) throw new StoreError(400, 'Product name is required.');
+
+    const orderModeRaw = cleanString(product.orderMode, 40);
+    if (!ORDER_MODES.has(orderModeRaw)) {
+      throw new StoreError(400, 'Product order mode is invalid.');
+    }
+    const orderMode = orderModeRaw as Product['orderMode'];
+
+    const availabilityRaw = cleanString(product.availability, 40);
+    if (!AVAILABILITIES.has(availabilityRaw)) {
+      throw new StoreError(400, 'Product availability value is invalid.');
+    }
+    const availability = availabilityRaw as Product['availability'];
+
+    const existingRaw = await this.store.get(`products/${id}`);
+    const existing = (existingRaw as unknown as Product) ?? null;
+
+    const statusInput = product.status;
+    if (statusInput !== undefined && statusInput !== 'draft' && statusInput !== 'published') {
+      throw new StoreError(400, 'Product status must be draft or published.');
+    }
+    const status: 'draft' | 'published' =
+      statusInput ?? (existing?.status === 'draft' ? 'draft' : 'published');
+
+    const priceRaw = product.price;
+    const priceNumber = Number(priceRaw);
+    if (
+      priceRaw === undefined ||
+      priceRaw === null ||
+      !Number.isFinite(priceNumber) ||
+      priceNumber < 0
+    ) {
+      throw new StoreError(400, 'Retail price must be a valid amount of R0 or more.');
+    }
+    const price = roundMoney(priceNumber);
+    if (status === 'published' && orderMode !== 'custom_quote' && price <= 0) {
+      throw new StoreError(
+        400,
+        'Published products need a retail price greater than R0. Save the product as a draft until pricing is ready.',
+      );
+    }
+
+    let promotionalPrice: number | undefined;
+    const promoNumber = readOptionalNumber(product.promotionalPrice);
+    if (promoNumber !== undefined) {
+      if (orderMode === 'custom_quote') {
+        throw new StoreError(400, 'Promotional pricing is not available on custom quotation products.');
+      }
+      if (!Number.isFinite(promoNumber) || promoNumber <= 0) {
+        throw new StoreError(400, 'Promotional price must be greater than R0.');
+      }
+      const roundedPromo = roundMoney(promoNumber);
+      if (roundedPromo >= price) {
+        throw new StoreError(400, 'Promotional price must be lower than the retail price.');
+      }
+      promotionalPrice = roundedPromo;
+    }
+
+    let depositPercentage: number | undefined;
+    const depositNumber = readOptionalNumber(product.depositPercentage);
+    if (depositNumber !== undefined) {
+      if (!Number.isFinite(depositNumber) || depositNumber < 0 || depositNumber > 100) {
+        throw new StoreError(400, 'Deposit percentage must be between 0 and 100.');
+      }
+      depositPercentage = roundMoney(depositNumber);
+    }
+
+    const rawImages = Array.isArray(product.images) ? product.images : [];
+    if (rawImages.length > 12) {
+      throw new StoreError(400, 'A product can have at most 12 photographs.');
+    }
+    const images: string[] = [];
+    for (const rawImage of rawImages) {
+      const image = cleanString(rawImage, 1000);
+      if (!image) continue;
+      if (!isSafeUrl(image)) {
+        throw new StoreError(
+          400,
+          'Product photographs must use https://, http://, or a site-relative image path.',
         );
       }
-      void existing;
+      if (!images.includes(image)) images.push(image);
+    }
+
+    const monogramRaw = cleanString(product.monogramPreviewStyle, 20);
+    const monogramPreviewStyle = MONOGRAM_STYLES.has(monogramRaw)
+      ? (monogramRaw as Product['monogramPreviewStyle'])
+      : 'classic';
+
+    const nowIso = new Date().toISOString();
+    const createdAtIso =
+      typeof existing?.createdAtIso === 'string' && !Number.isNaN(Date.parse(existing.createdAtIso))
+        ? existing.createdAtIso
+        : typeof product.createdAtIso === 'string' && !Number.isNaN(Date.parse(product.createdAtIso))
+          ? product.createdAtIso
+          : nowIso;
+
+    const slugSource = cleanString(product.slug, 120) || name;
+    const slug =
+      slugSource
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '') || id.toLowerCase();
+
+    const skuFallback = id.toUpperCase().slice(0, 60);
+    const cleanProduct: Product = {
+      id,
+      slug: slug.slice(0, 120),
+      sku: cleanString(product.sku, 60) || skuFallback,
+      name,
+      departmentId: cleanString(product.departmentId, 80),
+      subcategory: cleanString(product.subcategory, 120),
+      shortDescription: cleanString(product.shortDescription, 400),
+      description: cleanString(product.description, 8000),
+      price,
+      ...(promotionalPrice !== undefined ? { promotionalPrice } : {}),
+      orderMode,
+      ...(depositPercentage !== undefined ? { depositPercentage } : {}),
+      status,
+      images,
+      colours: sanitiseColours(product.colours),
+      sizes: sanitiseStringList(product.sizes, 30, 60),
+      personalisationEnabled: product.personalisationEnabled === true,
+      personalisationFields: sanitisePersonalisationFields(product.personalisationFields),
+      leadTimeLabel: cleanString(product.leadTimeLabel, 160) || 'Lead time confirmed on order',
+      ...(cleanString(product.processingTime, 120)
+        ? { processingTime: cleanString(product.processingTime, 120) }
+        : {}),
+      ...(cleanString(product.deliveryTimeEstimate, 120)
+        ? { deliveryTimeEstimate: cleanString(product.deliveryTimeEstimate, 120) }
+        : {}),
+      availability,
+      stockQuantity: Math.max(0, Math.floor(Number(product.stockQuantity) || 0)),
+      lowStockThreshold: Math.max(0, Math.floor(Number(product.lowStockThreshold) || 0)),
+      trackInventory: product.trackInventory === true,
+      featured: product.featured === true,
+      bestSeller: product.bestSeller === true,
+      readyToShip: product.readyToShip === true,
+      collectionEligible: product.collectionEligible !== false,
+      isSample: product.isSample === true,
+      monogramPreviewStyle,
+      createdAtIso,
+      updatedAtIso: nowIso,
+    };
+
+    let cleanCost: Record<string, unknown> | null = null;
+    if (cost && typeof cost === 'object') {
+      const costEntry = cost as unknown as Record<string, unknown>;
+      const supplierProductUrl = cleanString(costEntry.supplierProductUrl, 500);
+      if (supplierProductUrl && !isSafeUrl(supplierProductUrl)) {
+        throw new StoreError(400, 'Supplier product URL must be a valid URL.');
+      }
+      const unitCostRaw = Number(costEntry.unitCost);
+      const shippingRaw = Number(costEntry.estimatedShippingCost);
+      cleanCost = cleanData({
+        productId: id,
+        supplierId: cleanString(costEntry.supplierId, 80),
+        supplierProductUrl,
+        supplierSku: cleanString(costEntry.supplierSku, 100),
+        unitCost: Number.isFinite(unitCostRaw) ? roundMoney(Math.max(0, unitCostRaw)) : 0,
+        estimatedShippingCost: Number.isFinite(shippingRaw)
+          ? roundMoney(Math.max(0, shippingRaw))
+          : 0,
+        notes: cleanString(costEntry.notes, 600),
+        updatedAtIso: nowIso,
+      }) as Record<string, unknown>;
+    }
+
+    await this.store.runTransaction(async (tx) => {
+      tx.set(`products/${id}`, cleanData(cleanProduct));
+      if (cleanCost) tx.set(`productCosts/${id}`, cleanCost);
     });
 
     await this.recordAdminAudit({
@@ -223,14 +502,34 @@ export class CatalogueService {
       action: 'product_saved',
       entity: 'products',
       entityId: id,
-      summary: `Product "${product.name}" saved.`,
+      summary: `Product "${cleanProduct.name}" saved as ${status}.`,
     });
 
     const storedCost = cost ? await this.store.get(`productCosts/${id}`) : null;
-    return { product: product, cost: (storedCost as unknown as ProductCost) ?? null };
+    return {
+      product: cleanProduct,
+      cost: (storedCost as unknown as ProductCost) ?? null,
+    };
   }
 
   async deleteProduct(productId: string, actor: string): Promise<void> {
+    const orders = await this.store.list('orders', { limit: 5000 });
+    for (const snapshot of orders) {
+      const items = Array.isArray(snapshot.data.items) ? snapshot.data.items : [];
+      const referenced = items.some(
+        (item) =>
+          item &&
+          typeof item === 'object' &&
+          String((item as Record<string, unknown>).productId ?? '') === productId,
+      );
+      if (referenced) {
+        throw new StoreError(
+          409,
+          'This product appears in existing customer orders and cannot be permanently deleted. Archive it instead to preserve order history.',
+        );
+      }
+    }
+
     await this.store.runTransaction(async (tx) => {
       tx.delete(`products/${productId}`);
       tx.delete(`productCosts/${productId}`);
@@ -316,9 +615,32 @@ export class CatalogueService {
       this.store.get('storeConfig/integrations'),
     ]);
 
+    const safePublicInput: Partial<PublicStoreConfig> = { ...(input.publicConfig ?? {}) };
+    const logoFields: Array<[keyof PublicStoreConfig, string]> = [
+      ['logoUrl', 'Header logo'],
+      ['logoLightUrl', 'Footer light logo'],
+      ['faviconUrl', 'Browser favicon'],
+    ];
+    for (const [key, label] of logoFields) {
+      if (!(key in safePublicInput)) continue;
+      const rawValue = safePublicInput[key];
+      const text = typeof rawValue === 'string' ? rawValue.trim() : '';
+      if (!text) {
+        (safePublicInput as Record<string, unknown>)[key] = '';
+        continue;
+      }
+      if (typeof rawValue !== 'string' || text.length > 1000 || !isSafeUrl(text)) {
+        throw new StoreError(
+          400,
+          `${label} must be a valid https://, http://, or site-relative image URL.`,
+        );
+      }
+      (safePublicInput as Record<string, unknown>)[key] = text;
+    }
+
     const publicConfig: PublicStoreConfig = {
       ...merge(DEFAULT_PUBLIC_CONFIG, storedPublic),
-      ...(input.publicConfig ?? {}),
+      ...safePublicInput,
       id: 'public',
       currency: 'ZAR',
     };

@@ -1,5 +1,5 @@
 import { Department, Product } from '../types/domain';
-import { formatZar, resolveDepositPercentage } from '../utils/commerce';
+import { formatZar, getProductPricingSummary } from '../utils/commerce';
 import { SafeImage } from './SafeImage';
 
 interface ProductCardProps {
@@ -15,12 +15,9 @@ export function ProductCard({
   defaultDepositPercentage,
   onSelect,
 }: ProductCardProps) {
-  const depositPct = resolveDepositPercentage(
-    product.orderMode,
-    product.depositPercentage,
-    defaultDepositPercentage,
-  );
-  const depositAmount = Math.round(product.price * (depositPct / 100));
+  const pricing = getProductPricingSummary(product, defaultDepositPercentage);
+  const depositPct = pricing.depositPercentage;
+  const depositAmount = Math.round(pricing.depositAmount);
 
   const modeLabel =
     product.orderMode === 'custom_quote'
@@ -59,6 +56,11 @@ export function ProductCard({
               </span>
             </div>
           )}
+          {pricing.hasPromotion && product.availability !== 'out_of_stock' && (
+            <span className="absolute top-2.5 left-2.5 bg-[#A9894C] text-white text-[11px] font-medium tracking-wide px-2 py-1">
+              Promotional Price
+            </span>
+          )}
         </div>
 
         {/* Clean unboxed metadata — zero pill badges */}
@@ -91,8 +93,15 @@ export function ProductCard({
             </span>
           ) : (
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-              <span className="text-[15px] font-semibold text-[#17233C] tabular-nums">
-                {formatZar(product.price)}
+              <span className="inline-flex items-baseline gap-1.5">
+                <span className="text-[15px] font-semibold text-[#17233C] tabular-nums">
+                  {formatZar(pricing.effectivePrice)}
+                </span>
+                {pricing.hasPromotion && (
+                  <span className="text-[12px] text-slate-400 line-through tabular-nums">
+                    {formatZar(pricing.listPrice)}
+                  </span>
+                )}
               </span>
               {product.orderMode === 'personalised_preorder' && depositPct < 100 && (
                 <span className="text-[12px] text-[#5E7866] font-medium tabular-nums">

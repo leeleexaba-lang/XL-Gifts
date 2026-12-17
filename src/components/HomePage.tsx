@@ -2,7 +2,7 @@ import { FormEvent, useState } from 'react';
 import { ArrowRight, Check } from 'lucide-react';
 import { AppRoute, Department, Product, PublicStoreConfig } from '../types/domain';
 import { STORE_IMAGES } from '../constants/images';
-import { isValidEmail } from '../utils/commerce';
+import { isProductVisibleOnStorefront, isValidEmail } from '../utils/commerce';
 import { generateId } from '../utils/crypto';
 import { SafeImage } from './SafeImage';
 import { ProductCard } from './ProductCard';
@@ -26,8 +26,8 @@ export function HomePage({ config, departments, products, onNavigate }: HomePage
     .filter((d) => d.active)
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
-  const visibleProducts = products
-    .filter((p) => p.availability !== 'archived')
+  const storefrontProducts = products.filter((p) => isProductVisibleOnStorefront(p));
+  const visibleProducts = storefrontProducts
     .filter((p) => {
       if (showcaseTab === 'featured') return p.featured;
       if (showcaseTab === 'bestsellers') return p.bestSeller;
@@ -153,7 +153,7 @@ export function HomePage({ config, departments, products, onNavigate }: HomePage
                 type="button"
                 aria-selected={showcaseTab === tab.id}
                 onClick={() => setShowcaseTab(tab.id as typeof showcaseTab)}
-                className={`px-2.5 sm:px-3.5 py-2 text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 sm:px-3.5 min-h-[44px] text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   showcaseTab === tab.id
                     ? 'bg-white text-[#17233C] shadow-xs'
                     : 'text-slate-600 hover:text-[#17233C]'
@@ -187,7 +187,7 @@ export function HomePage({ config, departments, products, onNavigate }: HomePage
             onClick={() => onNavigate({ page: 'shop' })}
             className="inline-flex items-center gap-2 text-[14px] font-medium text-[#17233C] hover:text-[#5E7866] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span>Browse all {products.filter((p) => p.availability !== 'archived').length} items</span>
+            <span>Browse all {storefrontProducts.length} items</span>
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>

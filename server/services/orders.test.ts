@@ -7,6 +7,7 @@ import { LocalDocumentStore } from '../store/localStoreAdapter.ts';
 import { CatalogueService } from './catalogue.ts';
 import { OrderService, type CreateOrderInput } from './orders.ts';
 import { StoreError } from '../store/types.ts';
+import { resolveDepositPercentage } from '../../src/utils/commerce.ts';
 
 async function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xl-orders-'));
@@ -225,3 +226,99 @@ test('proof count survives proof, payment and status writes', async () => {
   );
   assert.equal(afterUpdate?.lookup.proofCount, 2);
 });
+
+test('checkout charges the promotional price and calculates the deposit on it', async () => {
+  const { store, catalogue, orders, product, base } = await fixture();
+  const full = (await store.get(`products/${product.id}`)) as Record<string, unknown>;
+  const promo = Math.max(100, Number(product.price) - 100);
+  const saved = await catalogue.saveProduct(
+    {
+      ...(full as any),
+      status: 'published',
+      availability: availableFor(product.orderMode),
+      promotionalPrice: promo,
+    },
+    undefined,
+    'owner@xlmedia.co.za',
+  );
+  assert.equal(saved.product.promotionalPrice, promo);
+
+  const created = await orders.createOrder(base({ idempotencyKey: 'promo-order' }));
+  assert.equal(created.order.items[0].unitPrice, promo);
+  assert.equal(created.order.subtotal, promo);
+  const depositPct = resolveDepositPercentage(
+    saved.product.orderMode,
+    saved.product.depositPercentage,
+    50,
+  );
+  const expectedDeposit = Math.round((promo * depositPct) / 100);
+  assert.equal(created.order.depositRequired, expectedDeposit);
+});
+
+test('draft, unpublished and archived products cannot be ordered', async () => {
+  const { store, catalogue, orders, product, base } = await fixture();
+  const full = (await store.get(`products/${product.id}`)) as Record<string, unknown>;
+  const actor = 'owner@xlmedia.co.za';
+
+  await catalogue.saveProduct({ ...(full as any), status: 'draft' }, undefined, actor);
+  await assert.rejects(
+    () => orders.createOrder(base({ idempotencyKey: 'draft-order' })),
+    (error: unknown) => error instanceof StoreError && error.status === 400,
+  );
+
+  await catalogue.saveProduct(
+    { ...(full as any), status: 'published', availability: 'archived' },
+    undefined,
+    actor,
+  );
+  await assert.rejects(
+    () => orders.createOrder(base({ idempotencyKey: 'archived-order' })),
+    (error: unknown) => error instanceof StoreError && error.status === 400,
+  );
+
+  await catalogue.saveProduct(
+    { ...(full as any), status: 'published', availability: availableFor(product.orderMode) },
+    undefined,
+    actor,
+  );
+  const rePublished = await orders.createOrder(base({ idempotencyKey: 'republished-order' }));
+  assert.equal(rePublished.order.items[0].productId, product.id);
+});
+
+test('courier-only products block scheduled collection on both the order and fulfillment choice', async () => {
+  const { store, catalogue, orders, product, base } = await fixture();
+  const full = (await store.get(`products/${product.id}`)) as Record<string, unknown>;
+  const actor = 'owner@xlmedia.co.za';
+
+  await catalogue.saveProduct(
+    {
+      ...(full as any),
+      status: 'published',
+      availability: availableFor(product.orderMode),
+      collectionEligible: false,
+    },
+    undefined,
+    actor,
+  );
+
+  await assert.rejects(
+    () =>
+      orders.createOrder(
+        base({
+          idempotencyKey: 'collection-blocked',
+          fulfillmentMethod: 'collection',
+          deliveryAddress: '',
+          deliveryCity: '',
+        }),
+      ),
+    (error: unknown) => error instanceof StoreError && error.status === 400 && /collection/i.test(error.message),
+  );
+
+  // Courier delivery still works for the same item.
+  const delivered = await orders.createOrder(base({ idempotencyKey: 'delivery-ok' }));
+  assert.equal(delivered.order.fulfillmentMethod, 'delivery');
+});
+
+function availableFor(orderMode: string): 'available' | 'preorder' {
+  return orderMode === 'personalised_preorder' ? 'preorder' : 'available';
+}

@@ -79,23 +79,33 @@ export interface Product {
   shortDescription: string;
   description: string;
   price: number;
+  /** Optional promotional selling price. When valid (< price) it is the price charged. */
+  promotionalPrice?: number;
   orderMode: ProductOrderMode;
   /** Optional product-specific deposit override (0–100). Undefined uses store defaultDepositPercentage. */
   depositPercentage?: number;
+  /** Draft products are hidden from the storefront until published. Missing = published (legacy). */
+  status?: 'draft' | 'published';
   images: string[];
   colours: ProductColourOption[];
   sizes: string[];
   personalisationEnabled: boolean;
   personalisationFields: PersonalisationField[];
   leadTimeLabel: string;
+  processingTime?: string;
+  deliveryTimeEstimate?: string;
   availability: ProductAvailability;
   stockQuantity: number;
   lowStockThreshold: number;
   trackInventory: boolean;
   featured: boolean;
   bestSeller: boolean;
+  readyToShip?: boolean;
+  collectionEligible?: boolean;
   isSample: boolean;
   monogramPreviewStyle?: 'laurel' | 'classic' | 'script' | 'minimal' | 'none';
+  createdAtIso?: string;
+  updatedAtIso?: string;
 }
 
 export interface ProductCost {
@@ -135,6 +145,7 @@ export interface CartItem {
   selectedSize?: string;
   personalisation: Record<string, string>;
   leadTimeLabel: string;
+  collectionEligible?: boolean;
 }
 
 export interface OrderItemSummary {
@@ -263,6 +274,10 @@ export interface PublicStoreConfig {
   storeName: string;
   logoText: string;
   logoUrl?: string;
+  /** Light/white logo variant used on the dark footer. */
+  logoLightUrl?: string;
+  /** Square icon used as browser favicon. */
+  faviconUrl?: string;
   tagline: string;
   contactEmail: string;
   whatsappNumber: string;

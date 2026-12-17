@@ -11,6 +11,7 @@ import {
 import {
   calculateLineDeposit,
   formatZar,
+  getEffectivePrice,
   isValidEmail,
   validatePersonalisation,
 } from '../utils/commerce';
@@ -123,16 +124,17 @@ export function ProductDetailPage({
     personalisation.special_date || personalisation.wedding_date || personalisation.birth_date || '';
   const previewPlacement = personalisation.placement || '';
 
+  const unitPrice = getEffectivePrice(product);
   const pricing = useMemo(
     () =>
       calculateLineDeposit(
-        product.price,
+        unitPrice,
         quantity,
         product.orderMode,
         product.depositPercentage,
         config.defaultDepositPercentage,
       ),
-    [product.price, quantity, product.orderMode, product.depositPercentage, config.defaultDepositPercentage],
+    [unitPrice, quantity, product.orderMode, product.depositPercentage, config.defaultDepositPercentage],
   );
 
   const maxOrderQty =
@@ -181,7 +183,7 @@ export function ProductDetailPage({
       name: product.name,
       slug: product.slug,
       image: product.images[0] || '',
-      unitPrice: product.price,
+      unitPrice,
       quantity,
       orderMode: product.orderMode,
       depositPercentage: product.depositPercentage,
@@ -189,6 +191,7 @@ export function ProductDetailPage({
       selectedSize: selectedSize || undefined,
       personalisation: cleanedPersonalisation,
       leadTimeLabel: product.leadTimeLabel,
+      collectionEligible: product.collectionEligible !== false,
     });
 
     setAddedFeedback(true);
@@ -246,7 +249,7 @@ export function ProductDetailPage({
               ? onNavigate({ page: 'shop', departmentSlug: department.slug })
               : onNavigate({ page: 'shop' })
           }
-          className="inline-flex items-center gap-1.5 hover:text-[#17233C] cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[44px] hover:text-[#17233C] cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Back to {department?.name ?? 'Collections'}</span>
@@ -333,7 +336,11 @@ export function ProductDetailPage({
                   <p className="mt-0.5 leading-relaxed">
                     Standard courier {formatZar(config.standardDeliveryFee)} across Johannesburg,
                     Sandton &amp; Greater Gauteng (free over {formatZar(config.freeDeliveryThreshold)}).
-                    {config.collectionEnabled && ' Local collection available.'}
+                    {product.collectionEligible === false
+                      ? ' Courier delivery only — this item is not eligible for scheduled collection.'
+                      : config.collectionEnabled
+                        ? ' Local collection available.'
+                        : ''}
                   </p>
                 </div>
               </div>
@@ -384,9 +391,21 @@ export function ProductDetailPage({
               </div>
             ) : (
               <div className="py-4 border-y border-[#ECEEF1] space-y-2">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="font-display text-[26px] font-bold text-[#17233C] tabular-nums">
-                    {formatZar(product.price)}
+                <div className="flex items-baseline justify-between gap-3 flex-wrap">
+                  <span className="inline-flex flex-wrap items-baseline gap-2">
+                    <span className="font-display text-[26px] font-bold text-[#17233C] tabular-nums">
+                      {formatZar(unitPrice)}
+                    </span>
+                    {unitPrice < product.price && (
+                      <span className="text-[14px] text-slate-400 line-through tabular-nums">
+                        {formatZar(product.price)}
+                      </span>
+                    )}
+                    {unitPrice < product.price && (
+                      <span className="bg-[#A9894C] text-white text-[11px] font-medium tracking-wide px-2 py-0.5">
+                        Promotional Price
+                      </span>
+                    )}
                   </span>
                   <span className="text-[12px] text-[#5E7866] font-medium">
                     {product.availability === 'out_of_stock'
@@ -413,8 +432,12 @@ export function ProductDetailPage({
                   </div>
                 )}
 
-                <p className="text-[12px] text-slate-500">
-                  Estimated production &amp; delivery: <strong className="text-[#17233C] font-medium">{product.leadTimeLabel}</strong>
+                <p className="text-[12px] text-slate-500 leading-relaxed">
+                  Estimated production &amp; delivery:{' '}
+                  <strong className="text-[#17233C] font-medium">{product.leadTimeLabel}</strong>
+                  {product.processingTime ? ` · Processing: ${product.processingTime}` : ''}
+                  {product.deliveryTimeEstimate ? ` · Delivery: ${product.deliveryTimeEstimate}` : ''}
+                  {product.readyToShip ? ' · Ready to ship' : ''}
                 </p>
               </div>
             )}
@@ -437,7 +460,7 @@ export function ProductDetailPage({
                         type="button"
                         onClick={() => setSelectedColour(c.name)}
                         aria-pressed={selectedColour === c.name}
-                        className={`inline-flex items-center gap-2 px-3 py-2 border text-[13px] transition-colors cursor-pointer min-h-[40px] ${
+                        className={`inline-flex items-center gap-2 px-3 py-2 border text-[13px] transition-colors cursor-pointer min-h-[44px] ${
                           selectedColour === c.name
                             ? 'border-[#17233C] bg-[#F6F7F8] text-[#17233C] font-medium'
                             : 'border-[#D1D5DB] text-slate-700 hover:border-[#17233C]/60'
@@ -471,7 +494,7 @@ export function ProductDetailPage({
                         type="button"
                         onClick={() => setSelectedSize(size)}
                         aria-pressed={selectedSize === size}
-                        className={`px-3.5 py-2 border text-[13px] transition-colors cursor-pointer min-h-[40px] ${
+                        className={`px-3.5 py-2 border text-[13px] transition-colors cursor-pointer min-h-[44px] ${
                           selectedSize === size
                             ? 'border-[#17233C] bg-[#17233C] text-white font-medium'
                             : 'border-[#D1D5DB] text-[#17233C] hover:border-[#17233C]'
@@ -498,7 +521,7 @@ export function ProductDetailPage({
                       <button
                         type="button"
                         onClick={() => setActiveMediaIdx(product.images.length)}
-                        className="text-[12px] font-medium text-[#A9894C] hover:underline cursor-pointer"
+                        className="inline-flex items-center min-h-[44px] text-[12px] font-medium text-[#A9894C] hover:underline cursor-pointer"
                       >
                         Preview embroidery
                       </button>
@@ -527,7 +550,7 @@ export function ProductDetailPage({
                                 type="button"
                                 onClick={() => handleFieldChange(field.key, t.name)}
                                 aria-pressed={val === t.name}
-                                className={`inline-flex items-center gap-2 px-3 py-1.5 border text-[12px] cursor-pointer min-h-[38px] ${
+                                className={`inline-flex items-center gap-2 px-3 py-1.5 border text-[12px] cursor-pointer min-h-[44px] ${
                                   val === t.name
                                     ? 'border-[#17233C] bg-[#F6F7F8] font-medium text-[#17233C]'
                                     : 'border-[#D1D5DB] text-slate-600 hover:border-[#17233C]/60'
@@ -827,7 +850,13 @@ export function ProductDetailPage({
             <p className="text-[13px] text-slate-600">
               Courier delivery: {formatZar(config.standardDeliveryFee)} (free over{' '}
               {formatZar(config.freeDeliveryThreshold)}).
-              {config.collectionEnabled && ' Scheduled collection available.'}
+              {product.processingTime ? ` Processing: ${product.processingTime}.` : ''}
+              {product.deliveryTimeEstimate ? ` Delivery: ${product.deliveryTimeEstimate}.` : ''}
+              {product.collectionEligible === false
+                ? ' Courier delivery only (not eligible for scheduled collection).'
+                : config.collectionEnabled
+                  ? ' Scheduled collection available.'
+                  : ''}
             </p>
           </div>
         </div>
@@ -869,7 +898,7 @@ export function ProductDetailPage({
           <button
             type="button"
             onClick={handleAddToBasket}
-            className="px-5 py-2.5 bg-[#17233C] text-white text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-5 min-h-[44px] bg-[#17233C] text-white text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
           >
             Add to Basket
           </button>

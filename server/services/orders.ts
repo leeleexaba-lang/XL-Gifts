@@ -25,6 +25,8 @@ import {
   applyPaymentRecord,
   calculateCartTotals,
   computeInventoryAdjustment,
+  getEffectivePrice,
+  isProductPublished,
   maskEmail,
   productsToInventoryCsv,
   validatePersonalisation,
@@ -249,8 +251,14 @@ export class OrderService {
         if (!product) {
           throw new StoreError(400, `Product "${requested.productId}" is no longer available.`);
         }
-        if (product.availability === 'archived') {
+        if (product.availability === 'archived' || !isProductPublished(product)) {
           throw new StoreError(400, `Product "${requested.productId}" is no longer available.`);
+        }
+        if (fulfillmentMethod === 'collection' && product.collectionEligible === false) {
+          throw new StoreError(
+            400,
+            `"${product.name}" is not eligible for scheduled collection. Please choose courier delivery.`,
+          );
         }
         if (product.orderMode === 'custom_quote') {
           throw new StoreError(
@@ -302,7 +310,7 @@ export class OrderService {
           name: product.name,
           slug: product.slug,
           image: product.images?.[0] || '',
-          unitPrice: product.price,
+          unitPrice: getEffectivePrice(product),
           quantity: qty,
           orderMode: product.orderMode,
           depositPercentage: product.depositPercentage,

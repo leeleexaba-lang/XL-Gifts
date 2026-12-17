@@ -10,6 +10,8 @@ import {
 } from '../../types/domain';
 import { PAYMENT_GATEWAY_REGISTRY } from '../../services/paymentAdapters';
 import { getLowStockProducts, parseInventoryCsv } from '../../services/inventoryAdapters';
+import { isSafeUrl } from '../../utils/commerce';
+import { optimiseImageFile } from '../../utils/imageProcessing';
 
 interface AdminSettingsTabProps {
   mode: 'settings' | 'legal' | 'templates' | 'integrations';
@@ -60,6 +62,41 @@ export function AdminSettingsTab({
   const [activeTplId, setActiveTplId] = useState(emailTemplates[0]?.id ?? 'order_received');
   const [statusMsg, setStatusMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [logoBusy, setLogoBusy] = useState<'logoUrl' | 'logoLightUrl' | 'faviconUrl' | null>(
+    null,
+  );
+  const [logoMessage, setLogoMessage] = useState('');
+
+  const uploadLogoVariant = async (
+    key: 'logoUrl' | 'logoLightUrl' | 'faviconUrl',
+    file: File | undefined,
+    maxDimension: number,
+  ) => {
+    if (!file) return;
+    setLogoMessage('');
+    setLogoBusy(key);
+    try {
+      const prepared = await optimiseImageFile(file, { maxDimension, quality: 0.9 });
+      const res = await fetch('/api/uploads/product-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ dataBase64: prepared.dataUrl }),
+      });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error || 'Image upload failed.');
+      setPub((prev) => ({ ...prev, [key]: data.url }));
+      setLogoMessage(
+        'Image uploaded. Click “Save Store & Banking Settings” at the bottom of the form to apply it to the storefront.',
+      );
+    } catch (err) {
+      setLogoMessage(err instanceof Error ? err.message : 'Image upload failed.');
+    } finally {
+      setLogoBusy(null);
+    }
+  };
 
   const handleSaveAll = async (e: FormEvent) => {
     e.preventDefault();
@@ -162,6 +199,129 @@ export function AdminSettingsTab({
                 onChange={(e) => setPub({ ...pub, announcementBanner: e.target.value })}
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
+            </div>
+          </div>
+
+          {/* Official XL Media Logo & Browser Icon */}
+          <div className="pt-4 border-t border-[#ECEEF1] space-y-3">
+            <div>
+              <h4 className="font-display text-[14px] font-semibold text-[#17233C]">
+                Official XL Media Logo &amp; Browser Icon
+              </h4>
+              <p className="text-[12px] text-slate-600 mt-1 leading-relaxed">
+                Upload the real XL Media brand artwork here — no placeholder or invented logo is
+                used. If no logo is uploaded, the typographic “{pub.logoText || 'XL MEDIA'}”
+                wordmark stays in place. Accepted formats: PNG, JPG/JPEG, or WebP (up to 5 MB;
+                transparent PNG/WebP recommended). Images are resized automatically for web use.
+              </p>
+            </div>
+            {logoMessage && (
+              <p
+                role="status"
+                className="text-[12px] bg-[#EFF3F0] border border-[#5E7866]/40 px-3 py-2 text-[#17233C]"
+              >
+                {logoMessage}
+              </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {(
+                [
+                  {
+                    key: 'logoUrl' as const,
+                    title: 'Header & Mobile Logo',
+                    help: 'Dark or full-colour logo on a transparent/light background. Shown in the top bar.',
+                    maxDim: 1200,
+                    dark: false,
+                    preview: pub.logoUrl,
+                  },
+                  {
+                    key: 'logoLightUrl' as const,
+                    title: 'Footer Logo (Light on Navy)',
+                    help: 'White or light version for the dark navy footer. Falls back to wordmark if omitted.',
+                    maxDim: 1200,
+                    dark: true,
+                    preview: pub.logoLightUrl,
+                  },
+                  {
+                    key: 'faviconUrl' as const,
+                    title: 'Browser Icon / Favicon',
+                    help: 'Square icon (ideally 512×512) shown in browser tabs and bookmarks.',
+                    maxDim: 512,
+                    dark: false,
+                    preview: pub.faviconUrl,
+                  },
+                ] as const
+              ).map((variant) => (
+                <div key={variant.key} className="border border-[#E5E7EB] p-3 space-y-2.5">
+                  <p className="text-[12px] font-semibold text-[#17233C]">{variant.title}</p>
+                  <div
+                    className={`h-20 flex items-center justify-center p-3 border border-[#ECEEF1] overflow-hidden ${
+                      variant.dark ? 'bg-[#17233C]' : 'bg-[#F6F7F8]'
+                    }`}
+                  >
+                    {isSafeUrl(variant.preview) ? (
+                      <img
+                        src={variant.preview}
+                        alt={`${variant.title} preview`}
+                        className={
+                          variant.key === 'faviconUrl'
+                            ? 'max-h-12 max-w-12 object-contain'
+                            : 'max-h-14 max-w-full object-contain'
+                        }
+                      />
+                    ) : variant.key === 'faviconUrl' ? (
+                      <span className="text-[11px] text-slate-500">No icon uploaded</span>
+                    ) : (
+                      <span
+                        className={`font-display text-[13px] font-bold tracking-[0.14em] ${
+                          variant.dark ? 'text-white' : 'text-[#17233C]'
+                        }`}
+                      >
+                        {pub.logoText || 'XL MEDIA'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">{variant.help}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] border border-[#17233C] text-[#17233C] text-[12px] font-medium hover:bg-[#17233C] hover:text-white transition-colors cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {logoBusy === variant.key
+                          ? 'Uploading…'
+                          : isSafeUrl(variant.preview)
+                            ? 'Replace'
+                            : 'Upload'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={logoBusy !== null}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          void uploadLogoVariant(variant.key, file, variant.maxDim);
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    {variant.preview && (
+                      <button
+                        type="button"
+                        disabled={logoBusy !== null}
+                        onClick={() => {
+                          setPub((prev) => ({ ...prev, [variant.key]: '' }));
+                          setLogoMessage(
+                            'Image removed from this form. Save settings to apply the change.',
+                          );
+                        }}
+                        className="px-3 py-2 min-h-[44px] border border-[#D1D5DB] text-[12px] text-slate-600 hover:border-red-400 hover:text-red-700 transition-colors cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </section>

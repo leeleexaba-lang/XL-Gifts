@@ -59,6 +59,82 @@ export function calculateLineDeposit(
   return { lineTotal, lineDeposit, depositPercentageApplied: pct };
 }
 
+export function isProductPublished(product: Pick<Product, 'status'>): boolean {
+  return product.status !== 'draft';
+}
+
+export function isProductVisibleOnStorefront(
+  product: Pick<Product, 'status' | 'availability'>,
+): boolean {
+  return isProductPublished(product) && product.availability !== 'archived';
+}
+
+/**
+ * Resolve the customer-facing label for a stored personalisation entry.
+ * Orders store the field key; current product definitions supply the label,
+ * with a readable title-cased fallback if the product or field is gone.
+ */
+export function formatPersonalisationFieldLabel(
+  products: ReadonlyArray<Pick<Product, 'id' | 'personalisationFields'>> | undefined,
+  productId: string,
+  key: string,
+): string {
+  const product = products?.find((entry) => entry.id === productId);
+  const field = product?.personalisationFields?.find((entry) => entry.key === key);
+  if (field && field.label.trim()) return field.label.trim();
+  return key.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function getEffectivePrice(
+  product: Pick<Product, 'price' | 'promotionalPrice' | 'orderMode'>,
+): number {
+  const base = Number.isFinite(product.price) ? Math.max(0, roundCurrency(product.price)) : 0;
+  if (product.orderMode === 'custom_quote') return base;
+  const promo = product.promotionalPrice;
+  if (typeof promo === 'number' && Number.isFinite(promo)) {
+    const rounded = roundCurrency(promo);
+    if (rounded > 0 && rounded < base) return rounded;
+  }
+  return base;
+}
+
+export interface ProductPricingSummary {
+  listPrice: number;
+  effectivePrice: number;
+  hasPromotion: boolean;
+  discountAmount: number;
+  depositPercentage: number;
+  depositAmount: number;
+  balanceAmount: number;
+}
+
+export function getProductPricingSummary(
+  product: Pick<Product, 'price' | 'promotionalPrice' | 'orderMode' | 'depositPercentage'>,
+  defaultDepositPercentage: number,
+): ProductPricingSummary {
+  const listPrice = roundCurrency(
+    Number.isFinite(product.price) ? Math.max(0, product.price) : 0,
+  );
+  const effectivePrice = getEffectivePrice(product);
+  const hasPromotion = effectivePrice < listPrice;
+  const depositPercentage = resolveDepositPercentage(
+    product.orderMode,
+    product.depositPercentage,
+    defaultDepositPercentage,
+  );
+  const depositAmount = roundCurrency(effectivePrice * (depositPercentage / 100));
+  const balanceAmount = roundCurrency(Math.max(0, effectivePrice - depositAmount));
+  return {
+    listPrice,
+    effectivePrice,
+    hasPromotion,
+    discountAmount: roundCurrency(Math.max(0, listPrice - effectivePrice)),
+    depositPercentage,
+    depositAmount,
+    balanceAmount,
+  };
+}
+
 export interface CartTotals {
   items: OrderItemSummary[];
   subtotal: number;

@@ -24,6 +24,8 @@ export const DEFAULT_PUBLIC_CONFIG: PublicStoreConfig = {
   storeName: 'XL Media',
   logoText: 'XL MEDIA',
   logoUrl: '',
+  logoLightUrl: '',
+  faviconUrl: '',
   tagline: 'Thoughtful gifts. Beautiful details. Made to mean more.',
   contactEmail: '[Configure Contact Email in Admin]',
   whatsappNumber: '[Configure WhatsApp Number in Admin]',

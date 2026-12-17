@@ -6,10 +6,12 @@ import {
   CartItem,
   FulfillmentMethod,
   OrderRecord,
+  Product,
   PublicStoreConfig,
 } from '../types/domain';
 import {
   calculateCartTotals,
+  formatPersonalisationFieldLabel,
   formatZar,
   isValidEmail,
   isValidPhone,
@@ -19,6 +21,7 @@ import { SafeImage } from './SafeImage';
 
 interface CheckoutPageProps {
   items: CartItem[];
+  products: Product[];
   config: PublicStoreConfig;
   onOrderCreated: (order: OrderRecord, banking: BankingConfig) => void;
   onNavigate: (route: AppRoute) => void;
@@ -26,6 +29,7 @@ interface CheckoutPageProps {
 
 export function CheckoutPage({
   items,
+  products,
   config,
   onOrderCreated,
   onNavigate,
@@ -49,9 +53,16 @@ export function CheckoutPage({
   // Unique idempotency key prevents accidental double-submission duplicates
   const idempotencyKeyRef = useRef<string>(generateId('idem'));
 
+  // Collection is only selectable when the store enables it and every item
+  // in the basket is eligible for scheduled collection.
+  const collectionAllowed =
+    config.collectionEnabled && items.every((item) => item.collectionEligible !== false);
+  const effectiveFulfillment: FulfillmentMethod =
+    fulfillmentMethod === 'collection' && collectionAllowed ? 'collection' : 'delivery';
+
   const totals = useMemo(
-    () => calculateCartTotals(items, fulfillmentMethod, config),
-    [items, fulfillmentMethod, config],
+    () => calculateCartTotals(items, effectiveFulfillment, config),
+    [items, effectiveFulfillment, config],
   );
 
   if (items.length === 0) {
@@ -81,7 +92,7 @@ export function CheckoutPage({
     if (!isValidPhone(customerPhone)) {
       errs.customerPhone = 'Please enter a valid mobile number (e.g. 082 555 1234).';
     }
-    if (fulfillmentMethod === 'delivery') {
+    if (effectiveFulfillment === 'delivery') {
       if (deliveryAddress.trim().length < 4) {
         errs.deliveryAddress = 'Please enter your street address / complex name.';
       }
@@ -120,11 +131,11 @@ export function CheckoutPage({
           customerName: customerName.trim(),
           customerEmail: customerEmail.trim().toLowerCase(),
           customerPhone: customerPhone.trim(),
-          fulfillmentMethod,
-          deliveryAddress: fulfillmentMethod === 'delivery' ? deliveryAddress.trim() : '',
-          deliverySuburb: fulfillmentMethod === 'delivery' ? deliverySuburb.trim() : '',
-          deliveryCity: fulfillmentMethod === 'delivery' ? deliveryCity.trim() : 'Collection',
-          deliveryPostalCode: fulfillmentMethod === 'delivery' ? deliveryPostalCode.trim() : '',
+          fulfillmentMethod: effectiveFulfillment,
+          deliveryAddress: effectiveFulfillment === 'delivery' ? deliveryAddress.trim() : '',
+          deliverySuburb: effectiveFulfillment === 'delivery' ? deliverySuburb.trim() : '',
+          deliveryCity: effectiveFulfillment === 'delivery' ? deliveryCity.trim() : 'Collection',
+          deliveryPostalCode: effectiveFulfillment === 'delivery' ? deliveryPostalCode.trim() : '',
           deliveryInstructions: deliveryInstructions.trim(),
           termsAccepted: true,
           personalisationPolicyAccepted: true,
@@ -163,7 +174,7 @@ export function CheckoutPage({
       <button
         type="button"
         onClick={() => onNavigate({ page: 'shop' })}
-        className="inline-flex items-center gap-1.5 text-[13px] text-slate-500 hover:text-[#17233C] mb-6 cursor-pointer"
+        className="inline-flex items-center gap-1.5 min-h-[44px] text-[13px] text-slate-500 hover:text-[#17233C] mb-6 cursor-pointer"
       >
         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         <span>Continue shopping</span>
@@ -277,9 +288,9 @@ export function CheckoutPage({
               <button
                 type="button"
                 onClick={() => setFulfillmentMethod('delivery')}
-                aria-pressed={fulfillmentMethod === 'delivery'}
+                aria-pressed={effectiveFulfillment === 'delivery'}
                 className={`p-4 border text-left transition-colors cursor-pointer ${
-                  fulfillmentMethod === 'delivery'
+                  effectiveFulfillment === 'delivery'
                     ? 'border-[#17233C] bg-[#F6F7F8]'
                     : 'border-[#D1D5DB] hover:border-[#17233C]/50'
                 }`}
@@ -297,25 +308,39 @@ export function CheckoutPage({
               {config.collectionEnabled && (
                 <button
                   type="button"
-                  onClick={() => setFulfillmentMethod('collection')}
-                  aria-pressed={fulfillmentMethod === 'collection'}
-                  className={`p-4 border text-left transition-colors cursor-pointer ${
-                    fulfillmentMethod === 'collection'
-                      ? 'border-[#17233C] bg-[#F6F7F8]'
-                      : 'border-[#D1D5DB] hover:border-[#17233C]/50'
+                  disabled={!collectionAllowed}
+                  onClick={() => {
+                    if (collectionAllowed) setFulfillmentMethod('collection');
+                  }}
+                  aria-pressed={effectiveFulfillment === 'collection'}
+                  className={`p-4 border text-left transition-colors ${
+                    !collectionAllowed
+                      ? 'border-[#E5E7EB] bg-[#FAFAFB] opacity-70 cursor-not-allowed'
+                      : effectiveFulfillment === 'collection'
+                        ? 'border-[#17233C] bg-[#F6F7F8] cursor-pointer'
+                        : 'border-[#D1D5DB] hover:border-[#17233C]/50 cursor-pointer'
                   }`}
                 >
                   <span className="block text-[14px] font-semibold text-[#17233C]">
                     Scheduled Collection
                   </span>
                   <span className="block text-[12px] text-[#5E7866] mt-0.5">
-                    R0 · By appointment once ready
+                    {collectionAllowed
+                      ? 'R0 · By appointment once ready'
+                      : 'Unavailable — courier-only item in basket'}
                   </span>
                 </button>
               )}
             </div>
 
-            {fulfillmentMethod === 'delivery' ? (
+            {config.collectionEnabled && !collectionAllowed && (
+              <p className="text-[12px] text-[#7A5A18] bg-[#FFF8E8] border border-[#A9894C]/30 px-3 py-2 leading-relaxed">
+                One or more items in your basket are courier-delivery only, so scheduled collection
+                is not available for this order.
+              </p>
+            )}
+
+            {effectiveFulfillment === 'delivery' ? (
               <div className="space-y-4 pt-2">
                 <div>
                   <label htmlFor="co-addr" className="block text-[13px] font-medium text-[#17233C] mb-1.5">
@@ -540,6 +565,8 @@ export function CheckoutPage({
           <div className="divide-y divide-[#E5E7EB]">
             {totals.items.map((item, idx) => {
               const pers = Object.entries(item.personalisation).filter(([, v]) => v);
+              const labelFor = (key: string) =>
+                formatPersonalisationFieldLabel(products, item.productId, key);
               return (
                 <div key={`${item.productId}-${idx}`} className="py-4 flex gap-3.5">
                   <div className="w-16 h-14 bg-white border border-[#E5E7EB] shrink-0 overflow-hidden">
@@ -561,7 +588,7 @@ export function CheckoutPage({
                       <div className="mt-1.5 text-[11px] text-slate-600 space-y-0.5">
                         {pers.map(([k, v]) => (
                           <p key={k}>
-                            <span className="text-slate-400">{k.replace(/_/g, ' ')}:</span>{' '}
+                            <span className="text-slate-400">{labelFor(k)}:</span>{' '}
                             <span className="text-[#17233C] font-medium">{v}</span>
                           </p>
                         ))}
@@ -584,7 +611,7 @@ export function CheckoutPage({
             </div>
             <div className="flex justify-between text-slate-600">
               <span>
-                {fulfillmentMethod === 'collection' ? 'Scheduled collection' : 'Courier delivery'}
+                {effectiveFulfillment === 'collection' ? 'Scheduled collection' : 'Courier delivery'}
               </span>
               <span>{totals.deliveryFee === 0 ? 'R0' : formatZar(totals.deliveryFee)}</span>
             </div>

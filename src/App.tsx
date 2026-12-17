@@ -24,6 +24,10 @@ import {
   DEFAULT_PRODUCTS,
   DEFAULT_PUBLIC_CONFIG,
 } from './data/seedData';
+import {
+  isProductVisibleOnStorefront,
+  isSafeUrl,
+} from './utils/commerce';
 import { auth } from './services/firebase';
 import { loadPublicStorefront } from './services/storeRepository';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -182,7 +186,9 @@ export default function App() {
   useEffect(() => {
     const base = `${publicConfig.storeName} Store`;
     if (route.page === 'product') {
-      const prod = products.find((p) => p.slug === route.slug);
+      const prod = products.find(
+        (p) => p.slug === route.slug && isProductVisibleOnStorefront(p),
+      );
       document.title = prod ? `${prod.name} — ${base}` : base;
     } else if (route.page === 'shop') {
       const dept = departments.find((d) => d.slug === route.departmentSlug);
@@ -200,6 +206,23 @@ export default function App() {
       document.title = `${base} — Personalised Gifts & Curated Linen`;
     }
   }, [route, products, departments, legalPages, publicConfig.storeName]);
+
+  // Apply the owner-configured browser favicon from Store Settings.
+  useEffect(() => {
+    const favicon = publicConfig.faviconUrl?.trim();
+    let link = document.head.querySelector<HTMLLinkElement>('link[data-xl-favicon="true"]');
+    if (favicon && isSafeUrl(favicon)) {
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        link.dataset.xlFavicon = 'true';
+        document.head.appendChild(link);
+      }
+      link.href = favicon;
+    } else if (link) {
+      link.remove();
+    }
+  }, [publicConfig.faviconUrl]);
 
   const navigate = useCallback((next: AppRoute) => {
     const hash = routeToHash(next);
@@ -310,7 +333,7 @@ export default function App() {
 
   const activeProduct =
     route.page === 'product'
-      ? products.find((p) => p.slug === route.slug && p.availability !== 'archived')
+      ? products.find((p) => p.slug === route.slug && isProductVisibleOnStorefront(p))
       : undefined;
 
   return (
@@ -356,7 +379,7 @@ export default function App() {
                 relatedProducts={products.filter(
                   (p) =>
                     p.id !== activeProduct.id &&
-                    p.availability !== 'archived' &&
+                    isProductVisibleOnStorefront(p) &&
                     (p.departmentId === activeProduct.departmentId || p.featured),
                 )}
                 departments={departments}
@@ -385,6 +408,7 @@ export default function App() {
           {route.page === 'checkout' && (
             <CheckoutPage
               items={cart}
+              products={products}
               config={publicConfig}
               onOrderCreated={handleOrderCreated}
               onNavigate={navigate}
@@ -395,6 +419,7 @@ export default function App() {
             (recentOrder && recentOrder.order.orderNumber === route.orderNumber ? (
               <OrderConfirmationPage
                 order={recentOrder.order}
+                products={products}
                 banking={recentOrder.banking}
                 config={publicConfig}
                 onStatusUpdated={handleProofStatusUpdate}
@@ -403,6 +428,7 @@ export default function App() {
             ) : (
               <TrackOrderPage
                 initialOrderNumber={route.orderNumber}
+                products={products}
                 config={publicConfig}
                 defaultBanking={bankingConfig}
               />
@@ -411,6 +437,7 @@ export default function App() {
           {route.page === 'track' && (
             <TrackOrderPage
               initialOrderNumber={route.orderNumber}
+              products={products}
               config={publicConfig}
               defaultBanking={bankingConfig}
             />
