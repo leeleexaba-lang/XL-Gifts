@@ -40,4 +40,4 @@ services:
       - key: ADMIN_EMAILS
         sync: false
       - key: APP_URL
-        sync: false
+        value: https://xl-media-store.onrender.com

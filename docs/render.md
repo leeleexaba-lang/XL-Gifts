@@ -28,9 +28,10 @@ Browser → Render (Express + built SPA) → Firestore (data + upload blobs)
    - Filename: `adc.json`
    - Contents: the JSON from `~/.config/gcloud/application_default_credentials.json`
    - It mounts at `/etc/secrets/adc.json` (already referenced by `render.yaml`).
-3. Set the two dashboard-managed variables:
+3. Set the dashboard-managed variable:
    - `ADMIN_EMAILS` — the verified Google email(s) allowed into `/admin`
-   - `APP_URL` — the Render URL, e.g. `https://xl-media-store.onrender.com`
+   - `APP_URL` is set in `render.yaml` to `https://xl-media-store.onrender.com`;
+     change it there if your service gets a different hostname.
 4. Deploy. The build runs `npm ci --include=dev && npm run build`; the service
    starts with `npm start` and reports healthy at `/api/health`.
 5. In **Firebase Console → Authentication → Settings → Authorized domains**, add
