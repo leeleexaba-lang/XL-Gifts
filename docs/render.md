@@ -30,18 +30,47 @@ Browser → Render (Express + built SPA) → Firestore (data + upload blobs)
    - It mounts at `/etc/secrets/adc.json` (already referenced by `render.yaml`).
 3. Set the dashboard-managed variable:
    - `ADMIN_EMAILS` — the verified Google email(s) allowed into `/admin`
-   - `APP_URL` is set in `render.yaml` to `https://xl-media-store.onrender.com`;
-     change it there if your service gets a different hostname.
+   - `APP_URL` is set in `render.yaml` to `https://gifts.xlmedia.co.za`;
+     update it there if the store hostname changes.
 4. Deploy. The build runs `npm ci --include=dev && npm run build`; the service
    starts with `npm start` and reports healthy at `/api/health`.
-5. In **Firebase Console → Authentication → Settings → Authorized domains**, add
-   the Render hostname (without `https://`). Google admin sign-in fails without
-   this.
+5. In **Firebase Console → Authentication → Settings → Authorized domains**, make
+   sure both `xl-media-store.onrender.com` and `gifts.xlmedia.co.za` are
+   present. Google admin sign-in fails without the hostname the admin is
+   actually browsing to.
+
+## Custom domain (`gifts.xlmedia.co.za`)
+
+The production store hostname is **https://gifts.xlmedia.co.za**. The existing
+marketing site at `www.xlmedia.co.za` stays untouched; only the `gifts`
+subdomain points at the store.
+
+1. Render: **xl-media-store → Settings → Custom Domains → Add Custom Domain**
+   and enter `gifts.xlmedia.co.za`. Wait for Render to show the domain as
+   verified and its TLS certificate as issued.
+2. DNS (Cloudflare zone `xlmedia.co.za`): add one record:
+
+   | Type  | Name  | Target                        | Proxy status |
+   |-------|-------|-------------------------------|--------------|
+   | CNAME | gifts | `xl-media-store.onrender.com` | DNS only     |
+
+   Use **DNS only** (grey cloud) for the store record. Do not edit or delete the
+   existing `www` or apex records that serve the marketing site.
+3. Keep the domain in Firebase Authentication → Authorized domains.
+4. Verify HTTPS, API health and the storefront from the custom hostname:
+
+```bash
+curl https://gifts.xlmedia.co.za/api/health
+# { "ok": true, "service": "xl-media-store", "storeBackend": "firestore" }
+```
+
+The Render `.onrender.com` hostname remains available as a fallback. The
+`APP_URL` variable is the canonical public URL used in generated links.
 
 ## Verify
 
 ```bash
-curl https://<your-service>.onrender.com/api/health
+curl https://gifts.xlmedia.co.za/api/health
 # { "ok": true, "service": "xl-media-store", "storeBackend": "firestore" }
 ```
 

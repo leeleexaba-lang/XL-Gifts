@@ -7,8 +7,10 @@
 # Before the first deploy:
 #   1. Upload the Google credential as a Render Secret File named `adc.json`
 #      (mounted at /etc/secrets/adc.json).
-#   2. Set ADMIN_EMAILS and APP_URL in the Render dashboard.
-#   3. Add the Render URL to Firebase Auth → Authorized domains.
+#   2. Set ADMIN_EMAILS in the Render dashboard.
+#   3. Add the store hostname to Firebase Auth → Authorized domains.
+#   4. Attach the custom domain (gifts.xlmedia.co.za) in Render → Settings →
+#      Custom Domains and point its DNS CNAME at xl-media-store.onrender.com.
 #
 # Free services sleep after inactivity; the first request after a sleep can take
 # 30–60 seconds. See docs/render.md.
@@ -40,4 +42,4 @@ services:
       - key: ADMIN_EMAILS
         sync: false
       - key: APP_URL
-        value: https://xl-media-store.onrender.com
+        value: https://gifts.xlmedia.co.za
