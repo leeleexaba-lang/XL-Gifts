@@ -78,6 +78,19 @@ test('order numbering internals cannot be touched by clients', { skip }, async (
   await assertFails(setDoc(doc(db, 'counters/orders'), { value: 1 }));
   await assertFails(setDoc(doc(db, 'orderNumbers/XL-000001'), { orderId: 'x' }));
   await assertFails(setDoc(doc(db, 'orderIdempotency/key'), { orderId: 'x' }));
+  await assertFails(setDoc(doc(db, 'paymentIdempotency/key'), { orderId: 'x' }));
+});
+
+test('order subcollections cannot be read or written by clients', { skip }, async () => {
+  const guest = dbFor();
+  for (const path of [
+    'orders/ord_1/proofs/prf_1',
+    'orders/ord_1/payments/pay_1',
+    'orders/ord_1/auditLogs/log_1',
+  ]) {
+    await assertFails(getDoc(doc(guest, path)));
+    await assertFails(setDoc(doc(guest, path), { tampered: true }));
+  }
 });
 
 test('a client cannot grant itself administrator access', { skip }, async () => {
@@ -86,18 +99,66 @@ test('a client cannot grant itself administrator access', { skip }, async () => 
   await assertFails(getDoc(doc(db, 'admins/attacker')));
 });
 
-test('private configuration, costs, uploads and audit logs stay server-only', { skip }, async () => {
+test('private configuration, costs, uploads, newsletter and audit logs stay server-only', { skip }, async () => {
   const db = dbFor('user-1');
-  await assertFails(getDoc(doc(db, 'storeConfig/integrations')));
-  await assertFails(getDoc(doc(db, 'productCosts/prod-1')));
-  await assertFails(getDoc(doc(db, 'suppliers/sup-1')));
-  await assertFails(getDoc(doc(db, 'uploads/pop_1.png')));
-  await assertFails(getDoc(doc(db, 'auditLogs/log_1')));
-  await assertFails(setDoc(doc(db, 'auditLogs/log_1'), { action: 'forged' }));
+  for (const path of [
+    'storeConfig/banking',
+    'storeConfig/integrations',
+    'productCosts/prod-1',
+    'suppliers/sup-1',
+    'uploads/pop_1.png',
+    'uploadBlobs/blob_1',
+    'uploadBlobs/blob_1/chunks/chunk_1',
+    'newsletterSubscribers/nl_1',
+    'newsletterSuppressions/nl_1',
+    'adminAuditLogs/alog_1',
+    'auditLogs/log_1',
+  ]) {
+    await assertFails(getDoc(doc(db, path)));
+    await assertFails(setDoc(doc(db, path), { tampered: true }));
+  }
 });
 
-test('public storefront settings remain readable', { skip }, async () => {
-  const db = dbFor();
-  await assertSucceeds(getDoc(doc(db, 'storeConfig/public')));
-  await assertSucceeds(getDoc(doc(db, 'storeConfig/banking')));
+test('rules source denies private collections and keeps only public catalogue/branding readable', () => {
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  assert.doesNotMatch(rules, /allow\s+read,\s*write:\s*if\s+true/);
+  assert.doesNotMatch(rules, /allow\s+write:\s*if\s+true/);
+  // Banking, integrations and every other storeConfig document are server-only.
+  assert.match(
+    rules,
+    /match \/storeConfig\/\{configId\} \{[\s\S]*?allow read: if configId == 'public';[\s\S]*?allow write: if false;/,
+  );
+  for (const collectionName of [
+    'orders',
+    'orderLookups',
+    'orderNumbers',
+    'counters',
+    'orderIdempotency',
+    'paymentIdempotency',
+    'uploads',
+    'uploadBlobs',
+    'newsletterSubscribers',
+    'newsletterSuppressions',
+    'productCosts',
+    'suppliers',
+    'adminAuditLogs',
+    'admins',
+    'system',
+  ]) {
+    const escaped = collectionName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      rules,
+      new RegExp(
+        `match /${escaped}/\\{[^}]+\\}(?:/\\{[^}]+\\})?(?:/\\{[^}]+\\})? \\{[\\s\\S]*?allow read, write: if false;`,
+      ),
+      `expected explicit deny for ${collectionName}`,
+    );
+  }
+});
+
+test('public storefront settings remain readable but banking details are not', { skip }, async () => {
+  const guest = dbFor();
+  await assertSucceeds(getDoc(doc(guest, 'storeConfig/public')));
+  await assertFails(getDoc(doc(guest, 'storeConfig/banking')));
+  await assertFails(setDoc(doc(guest, 'storeConfig/public'), { contactEmail: 'attacker@example.com' }));
 });

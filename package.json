@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test src/utils/commerce.test.ts src/utils/imageProcessing.test.ts server/security.test.ts server/adminAuth.test.ts server/services/catalogue.test.ts server/services/orders.test.ts server/fileStorage.test.ts server/app.test.ts firestore.rules.test.ts",
+    "test": "node --import tsx --test src/utils/commerce.test.ts src/utils/imageProcessing.test.ts src/utils/readiness.test.ts src/utils/crypto.test.ts build/cssCompat.test.ts server/security.test.ts server/adminAuth.test.ts server/services/catalogue.test.ts server/services/orders.test.ts server/fileStorage.test.ts server/backup.test.ts server/logging.test.ts server/checkoutGate.test.ts server/app.test.ts firestore.rules.test.ts",
     "test:rules": "firebase emulators:exec --only firestore --project supple-axle-mc9s2 \"node --import tsx --test firestore.rules.test.ts\"",
     "migrate:dry": "tsx scripts/migrate-local-data.ts",
     "migrate:apply": "tsx scripts/migrate-local-data.ts --apply",
@@ -39,9 +39,12 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-legacy": "^8.2.5",
     "autoprefixer": "^10.4.21",
     "firebase-tools": "^15.38.1",
+    "postcss": "^8.5.34",
     "tailwindcss": "^4.3.3",
+    "terser": "^5.51.4",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   }

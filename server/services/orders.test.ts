@@ -8,12 +8,15 @@ import { CatalogueService } from './catalogue.ts';
 import { OrderService, type CreateOrderInput } from './orders.ts';
 import { StoreError } from '../store/types.ts';
 import { resolveDepositPercentage } from '../../src/utils/commerce.ts';
+import { CHECKOUT_UNAVAILABLE_MESSAGE } from '../../src/utils/readiness.ts';
+import { configureCheckoutReady } from '../testHelpers.ts';
 
 async function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xl-orders-'));
   const store = new LocalDocumentStore(path.join(dir, 'store.json'));
   const catalogue = new CatalogueService(store);
   await catalogue.ensureSeeded();
+  await configureCheckoutReady(catalogue);
   const orders = new OrderService(store);
 
   const products = await store.list('products', { limit: 100 });
@@ -322,3 +325,81 @@ test('courier-only products block scheduled collection on both the order and ful
 function availableFor(orderMode: string): 'available' | 'preorder' {
   return orderMode === 'personalised_preorder' ? 'preorder' : 'available';
 }
+
+test('checkout readiness gate rejects orders with 503 and writes nothing while bank details are unverified', async () => {
+  const { store, catalogue, orders, base } = await fixture();
+  const actor = 'owner@xlmedia.co.za';
+  await orders.createOrder(base({ idempotencyKey: 'before-reset' }));
+  const ordersBefore = await store.list('orders', { limit: 100 });
+  const counterBefore = await store.get('counters/orders');
+  assert.equal(ordersBefore.length, 1);
+  assert.ok(counterBefore);
+
+  const reset = await catalogue.saveSettings(
+    { bankingConfig: { bankName: 'Another Bank' } },
+    actor,
+  );
+  assert.equal(reset.bankingVerificationReset, true);
+  assert.equal(reset.bankingConfig.isConfigured, false);
+  assert.equal(reset.outstandingBalanceOrderCount, 1);
+
+  await assert.rejects(
+    () => orders.createOrder(base({ idempotencyKey: 'while-unverified' })),
+    (error: unknown) =>
+      error instanceof StoreError &&
+      error.status === 503 &&
+      error.message === CHECKOUT_UNAVAILABLE_MESSAGE,
+  );
+
+  const ordersAfter = await store.list('orders', { limit: 100 });
+  assert.equal(ordersAfter.length, 1);
+  assert.deepEqual(await store.get('counters/orders'), counterBefore);
+  assert.equal(await store.get('orders/ord_does_not_exist'), null);
+
+  // Re-verification happens in its own save and unblocks checkout.
+  await catalogue.saveSettings({ bankingConfig: { isConfigured: true } }, actor);
+  const allowed = await orders.createOrder(base({ idempotencyKey: 'after-verify' }));
+  assert.equal(allowed.order.bankingSnapshot?.bankName, 'Another Bank');
+  assert.equal((await store.list('orders', { limit: 100 })).length, 2);
+});
+
+test('historical orders keep their banking snapshot and accepted policy versions after edits', async () => {
+  const { catalogue, orders, base } = await fixture();
+  const actor = 'owner@xlmedia.co.za';
+  const first = await orders.createOrder(base({ idempotencyKey: 'snapshot-first' }));
+  const originalBanking = first.order.bankingSnapshot;
+  const originalPolicies = first.order.acceptedPolicies ?? [];
+  assert.ok(originalBanking);
+  assert.equal(originalBanking.bankName, 'Test Bank');
+  assert.ok(originalPolicies.length >= 6);
+  const originalTerms = originalPolicies.find((policy) => policy.pageId === 'terms');
+  assert.ok(originalTerms);
+
+  const admin = await catalogue.adminState();
+  const terms = admin.legalPages.find((page) => page.id === 'terms');
+  assert.ok(terms);
+  await catalogue.saveLegalPage(
+    { ...terms, content: `${terms.content}\n\nNew clause added after order.` },
+    actor,
+  );
+  await catalogue.saveSettings(
+    { bankingConfig: { bankName: 'Changed Bank', accountNumber: '5555555555' } },
+    actor,
+  );
+  await catalogue.saveSettings({ bankingConfig: { isConfigured: true } }, actor);
+
+  const reloaded = await orders.getOrder(first.order.id);
+  assert.deepEqual(reloaded?.bankingSnapshot, originalBanking);
+  assert.deepEqual(reloaded?.acceptedPolicies, originalPolicies);
+
+  const tracked = await orders.trackOrder(first.order.orderNumber, 'customer@example.co.za');
+  assert.equal(tracked?.banking.bankName, 'Test Bank');
+  assert.equal(tracked?.banking.accountNumber, '1234567890');
+
+  const second = await orders.createOrder(base({ idempotencyKey: 'snapshot-second' }));
+  assert.equal(second.order.bankingSnapshot?.bankName, 'Changed Bank');
+  const newTerms = second.order.acceptedPolicies?.find((policy) => policy.pageId === 'terms');
+  assert.ok(newTerms);
+  assert.notEqual(newTerms.contentHash, originalTerms.contentHash);
+  assert.notEqual(newTerms.version, originalTerms.version);
+});

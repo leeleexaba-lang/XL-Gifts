@@ -13,6 +13,16 @@ import { getLowStockProducts, parseInventoryCsv } from '../../services/inventory
 import { isSafeUrl } from '../../utils/commerce';
 import { optimiseImageFile } from '../../utils/imageProcessing';
 
+export interface SaveSettingsResult {
+  publicConfig?: PublicStoreConfig;
+  bankingConfig?: BankingConfig;
+  integrationsConfig?: IntegrationsConfig;
+  bankingChanged?: boolean;
+  bankingVerificationReset?: boolean;
+  outstandingBalanceOrderCount?: number;
+  bankingChangeWarning?: string;
+}
+
 interface AdminSettingsTabProps {
   mode: 'settings' | 'legal' | 'templates' | 'integrations';
   publicConfig: PublicStoreConfig;
@@ -32,7 +42,7 @@ interface AdminSettingsTabProps {
     pub: PublicStoreConfig,
     bank: BankingConfig,
     integ: IntegrationsConfig,
-  ) => Promise<void>;
+  ) => Promise<SaveSettingsResult>;
   onSaveLegal: (page: LegalPage) => Promise<void>;
   onSaveTemplate: (tpl: EmailTemplate) => Promise<void>;
   onBulkInventoryUpdate: (
@@ -61,6 +71,7 @@ export function AdminSettingsTab({
   const [activeLegalId, setActiveLegalId] = useState(legalPages[0]?.id ?? 'terms');
   const [activeTplId, setActiveTplId] = useState(emailTemplates[0]?.id ?? 'order_received');
   const [statusMsg, setStatusMsg] = useState('');
+  const [statusTone, setStatusTone] = useState<'ok' | 'warn'>('ok');
   const [busy, setBusy] = useState(false);
   const [logoBusy, setLogoBusy] = useState<'logoUrl' | 'logoLightUrl' | 'faviconUrl' | null>(
     null,
@@ -98,14 +109,50 @@ export function AdminSettingsTab({
     }
   };
 
+  const updateBankField = (field: keyof BankingConfig, value: string | boolean) => {
+    setBank((prev) => {
+      const next = { ...prev, [field]: value };
+      const identityFields: Array<keyof BankingConfig> = [
+        'bankName',
+        'accountHolder',
+        'accountType',
+        'accountNumber',
+        'branchCode',
+      ];
+      if (
+        typeof value === 'string' &&
+        identityFields.includes(field) &&
+        value !== bankingConfig[field]
+      ) {
+        next.isConfigured = false;
+      }
+      return next;
+    });
+  };
+
   const handleSaveAll = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setStatusMsg('');
     try {
-      await onSaveSettings(pub, bank, integ);
-      setStatusMsg('Store settings and banking instructions saved.');
+      const saved = await onSaveSettings(pub, bank, integ);
+      if (saved.publicConfig) setPub(saved.publicConfig);
+      if (saved.bankingConfig) setBank(saved.bankingConfig);
+      if (saved.integrationsConfig) setInteg(saved.integrationsConfig);
+      if (saved.bankingChangeWarning) {
+        setStatusTone('warn');
+        setStatusMsg(saved.bankingChangeWarning);
+      } else if (saved.bankingVerificationReset) {
+        setStatusTone('warn');
+        setStatusMsg(
+          'Banking identity details changed, so verification was reset. New orders are paused until you review the new details and verify them in a separate save.',
+        );
+      } else {
+        setStatusTone('ok');
+        setStatusMsg('Store settings and banking instructions saved.');
+      }
     } catch (err) {
+      setStatusTone('warn');
       setStatusMsg(err instanceof Error ? err.message : 'Unable to save settings.');
     } finally {
       setBusy(false);
@@ -149,7 +196,14 @@ export function AdminSettingsTab({
     return (
       <form onSubmit={handleSaveAll} className="space-y-6 max-w-4xl">
         {statusMsg && (
-          <p role="status" className="text-[13px] bg-[#EFF3F0] border border-[#5E7866]/40 px-4 py-2.5 text-[#17233C]">
+          <p
+            role="status"
+            className={`text-[13px] border px-4 py-2.5 text-[#17233C] leading-relaxed ${
+              statusTone === 'warn'
+                ? 'bg-[#F7F3EA] border-[#C6AB74]'
+                : 'bg-[#EFF3F0] border-[#5E7866]/40'
+            }`}
+          >
             {statusMsg}
           </p>
         )}
@@ -189,6 +243,66 @@ export function AdminSettingsTab({
               <input
                 value={pub.whatsappNumber}
                 onChange={(e) => setPub({ ...pub, whatsappNumber: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Business Telephone</label>
+              <input
+                value={pub.businessPhone}
+                onChange={(e) => setPub({ ...pub, businessPhone: e.target.value })}
+                placeholder="e.g. 011 555 1234 or 082 555 1234"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Business Website URL</label>
+              <input
+                value={pub.websiteUrl}
+                onChange={(e) => setPub({ ...pub, websiteUrl: e.target.value })}
+                placeholder="https://..."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Support Hours</label>
+              <input
+                value={pub.supportHours}
+                onChange={(e) => setPub({ ...pub, supportHours: e.target.value })}
+                placeholder="e.g. Monday–Friday, 09:00–17:00 SAST"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Support Response Time</label>
+              <input
+                value={pub.supportResponseTime}
+                onChange={(e) => setPub({ ...pub, supportResponseTime: e.target.value })}
+                placeholder="e.g. Within 1 business day"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Instagram URL (optional)</label>
+              <input
+                value={pub.socialInstagram}
+                onChange={(e) => setPub({ ...pub, socialInstagram: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Facebook URL (optional)</label>
+              <input
+                value={pub.socialFacebook}
+                onChange={(e) => setPub({ ...pub, socialFacebook: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">TikTok URL (optional)</label>
+              <input
+                value={pub.socialTikTok}
+                onChange={(e) => setPub({ ...pub, socialTikTok: e.target.value })}
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
@@ -350,6 +464,27 @@ export function AdminSettingsTab({
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">Physical Business Address</label>
+              <textarea
+                rows={2}
+                value={pub.physicalAddress}
+                onChange={(e) => setPub({ ...pub, physicalAddress: e.target.value })}
+                placeholder="Street address, suburb, city, postal code, South Africa"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Address for Legal Service / Notices
+              </label>
+              <textarea
+                rows={2}
+                value={pub.legalServiceAddress}
+                onChange={(e) => setPub({ ...pub, legalServiceAddress: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
             <div>
               <label className="block text-[12px] font-medium mb-1">
                 CIPC Registration (leave as Sole Prop until registered)
@@ -484,21 +619,173 @@ export function AdminSettingsTab({
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Collection Address (required when collection is enabled)
+              </label>
+              <textarea
+                rows={2}
+                value={pub.collectionAddress}
+                onChange={(e) => setPub({ ...pub, collectionAddress: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Courier / Returns Address (optional if different)
+              </label>
+              <textarea
+                rows={2}
+                value={pub.courierReturnsAddress}
+                onChange={(e) => setPub({ ...pub, courierReturnsAddress: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-[#ECEEF1] space-y-4">
+            <h4 className="font-display text-[14px] font-semibold text-[#17233C]">
+              Fulfilment, Delivery, Returns &amp; Support Disclosures
+            </h4>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Delivery Timeframe Summary</label>
+              <textarea
+                rows={3}
+                value={pub.deliveryTimeframe}
+                onChange={(e) => setPub({ ...pub, deliveryTimeframe: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Delivery Policy Summary</label>
+              <textarea
+                rows={3}
+                value={pub.deliveryPolicySummary}
+                onChange={(e) => setPub({ ...pub, deliveryPolicySummary: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Returns / Cooling-off Summary</label>
+              <textarea
+                rows={3}
+                value={pub.returnsPolicySummary}
+                onChange={(e) => setPub({ ...pub, returnsPolicySummary: e.target.value })}
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* POPIA / PAIA Information Officer */}
+        <section className="bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]">
+          <div>
+            <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+              POPIA &amp; PAIA Information Officer
+            </h3>
+            <p className="text-[12px] text-slate-600 mt-1 leading-relaxed">
+              The PAIA manual is editable under Legal Pages and can be viewed or downloaded from
+              the storefront using the live settings below.{' '}
+              <a
+                href="/api/legal/paia-manual"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline text-[#17233C]"
+              >
+                Preview generated PAIA manual
+              </a>{' '}
+              ·{' '}
+              <a
+                href="/api/legal/paia-manual?download=1"
+                className="underline text-[#17233C]"
+              >
+                Download
+              </a>
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Information Officer Name
+              </label>
+              <input
+                value={pub.popiaInformationOfficerName}
+                onChange={(e) =>
+                  setPub({ ...pub, popiaInformationOfficerName: e.target.value })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Information Officer Email
+              </label>
+              <input
+                value={pub.popiaInformationOfficerEmail}
+                onChange={(e) =>
+                  setPub({ ...pub, popiaInformationOfficerEmail: e.target.value })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Information Officer Telephone
+              </label>
+              <input
+                value={pub.popiaInformationOfficerPhone}
+                onChange={(e) =>
+                  setPub({ ...pub, popiaInformationOfficerPhone: e.target.value })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Information Regulator Contact Details
+              </label>
+              <textarea
+                rows={3}
+                value={pub.informationRegulatorContact}
+                onChange={(e) =>
+                  setPub({ ...pub, informationRegulatorContact: e.target.value })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
           </div>
         </section>
 
         {/* EFT Banking Instructions */}
         <section className="bg-white border border-[#17233C] p-6 space-y-4 text-[13px]">
-          <div className="flex items-center justify-between gap-4">
-            <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
-              EFT Banking Instructions (Shown on Order Confirmation &amp; Balance Requests)
-            </h3>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+                EFT Banking Instructions (Shown on Order Confirmation &amp; Balance Requests)
+              </h3>
+              <p className="text-[12px] text-slate-600 mt-1 leading-relaxed">
+                New orders capture a snapshot of these details. Any change to bank name, account
+                holder, account type, account number or branch code automatically resets
+                verification and temporarily pauses checkout until you review and verify the new
+                details in a separate save.
+              </p>
+              {(bank.lastVerifiedAtIso || bank.lastChangedAtIso) && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {bank.lastVerifiedAtIso
+                    ? `Last verified: ${new Date(bank.lastVerifiedAtIso).toLocaleString('en-ZA')}`
+                    : 'Not yet verified'}
+                  {bank.lastChangedAtIso
+                    ? ` · Last changed: ${new Date(bank.lastChangedAtIso).toLocaleString('en-ZA')}`
+                    : ''}
+                </p>
+              )}
+            </div>
             <span
-              className={`text-[11px] font-medium ${
+              className={`text-[11px] font-medium whitespace-nowrap ${
                 bank.isConfigured ? 'text-[#5E7866]' : 'text-[#A9894C]'
               }`}
             >
-              {bank.isConfigured ? 'Live configured' : 'Placeholders active'}
+              {bank.isConfigured ? 'Verified for live checkout' : 'Unverified — checkout paused'}
             </span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -506,7 +793,7 @@ export function AdminSettingsTab({
               <label className="block text-[12px] font-medium mb-1">Bank Name</label>
               <input
                 value={bank.bankName}
-                onChange={(e) => setBank({ ...bank, bankName: e.target.value })}
+                onChange={(e) => updateBankField('bankName', e.target.value)}
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
@@ -514,7 +801,7 @@ export function AdminSettingsTab({
               <label className="block text-[12px] font-medium mb-1">Account Holder</label>
               <input
                 value={bank.accountHolder}
-                onChange={(e) => setBank({ ...bank, accountHolder: e.target.value })}
+                onChange={(e) => updateBankField('accountHolder', e.target.value)}
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
@@ -522,7 +809,7 @@ export function AdminSettingsTab({
               <label className="block text-[12px] font-medium mb-1">Account Type</label>
               <input
                 value={bank.accountType}
-                onChange={(e) => setBank({ ...bank, accountType: e.target.value })}
+                onChange={(e) => updateBankField('accountType', e.target.value)}
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
@@ -530,7 +817,7 @@ export function AdminSettingsTab({
               <label className="block text-[12px] font-medium mb-1">Branch Code</label>
               <input
                 value={bank.branchCode}
-                onChange={(e) => setBank({ ...bank, branchCode: e.target.value })}
+                onChange={(e) => updateBankField('branchCode', e.target.value)}
                 className="w-full border border-[#D1D5DB] px-3 py-2 font-mono"
               />
             </div>
@@ -538,7 +825,7 @@ export function AdminSettingsTab({
               <label className="block text-[12px] font-medium mb-1">Account Number</label>
               <input
                 value={bank.accountNumber}
-                onChange={(e) => setBank({ ...bank, accountNumber: e.target.value })}
+                onChange={(e) => updateBankField('accountNumber', e.target.value)}
                 className="w-full border border-[#D1D5DB] px-3 py-2 font-mono"
               />
             </div>
@@ -547,7 +834,7 @@ export function AdminSettingsTab({
               <textarea
                 rows={2}
                 value={bank.paymentInstructions}
-                onChange={(e) => setBank({ ...bank, paymentInstructions: e.target.value })}
+                onChange={(e) => updateBankField('paymentInstructions', e.target.value)}
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
@@ -558,7 +845,10 @@ export function AdminSettingsTab({
               checked={bank.isConfigured}
               onChange={(e) => setBank({ ...bank, isConfigured: e.target.checked })}
             />
-            <span>Mark banking details as verified &amp; ready for real customer EFT transfers</span>
+            <span>
+              I have independently verified these exact banking details against my bank account
+              and confirm they are ready for real customer EFT transfers
+            </span>
           </label>
         </section>
 
@@ -616,6 +906,39 @@ export function AdminSettingsTab({
             className="lg:col-span-9 bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]"
           >
             {statusMsg && <p className="text-[#5E7866] text-[12px]">{statusMsg}</p>}
+            <div className="bg-[#F6F7F8] border border-[#E5E7EB] p-3 text-[12px] text-slate-600 space-y-1">
+              <p>
+                These policy templates are editable drafting aids, not attorney-approved legal
+                advice. Review before launch. Saving creates a new version/hash for future orders
+                without rewriting historical orders.
+              </p>
+              {active.version && (
+                <p>
+                  Current version: <span className="font-mono">{active.version}</span>
+                  {active.updatedAtIso
+                    ? ` · updated ${new Date(active.updatedAtIso).toLocaleString('en-ZA')}`
+                    : ''}
+                </p>
+              )}
+              {active.id === 'paia' && (
+                <p className="flex flex-wrap gap-4 pt-1">
+                  <a
+                    href="/api/legal/paia-manual"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline text-[#17233C]"
+                  >
+                    View generated PAIA manual
+                  </a>
+                  <a
+                    href="/api/legal/paia-manual?download=1"
+                    className="underline text-[#17233C]"
+                  >
+                    Download .txt
+                  </a>
+                </p>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[12px] font-medium mb-1">Page Title</label>
@@ -646,7 +969,7 @@ export function AdminSettingsTab({
               <label className="block text-[12px] font-medium mb-1">Document Body</label>
               <textarea
                 name="content"
-                rows={14}
+                rows={22}
                 defaultValue={active.content}
                 className="w-full border border-[#D1D5DB] px-3 py-2 leading-relaxed"
               />

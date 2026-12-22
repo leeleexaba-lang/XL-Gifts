@@ -36,9 +36,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Public settings and EFT banking details are shown on the storefront.
+    // Only non-sensitive public storefront settings are client-readable.
+    // Banking details, integrations and all other store configuration are
+    // server-only and delivered to customers through authenticated order APIs.
     match /storeConfig/{configId} {
-      allow read: if configId in ['public', 'banking'];
+      allow read: if configId == 'public';
       allow write: if false;
     }
 
@@ -46,6 +48,10 @@ service cloud.firestore {
     // Private data — server-only
     // ---------------------------------------------------------------------
     match /orders/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /orders/{orderId}/{subcollection}/{docId} {
       allow read, write: if false;
     }
 
@@ -65,7 +71,23 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /orderIdempotency/{key} {
+      allow read, write: if false;
+    }
+
+    match /paymentIdempotency/{key} {
+      allow read, write: if false;
+    }
+
     match /uploads/{fileId} {
+      allow read, write: if false;
+    }
+
+    match /uploadBlobs/{blobId} {
+      allow read, write: if false;
+    }
+
+    match /uploadBlobs/{blobId}/{subcollection}/{docId} {
       allow read, write: if false;
     }
 
@@ -74,6 +96,14 @@ service cloud.firestore {
     }
 
     match /newsletter/{emailHash} {
+      allow read, write: if false;
+    }
+
+    match /newsletterSubscribers/{emailHash} {
+      allow read, write: if false;
+    }
+
+    match /newsletterSuppressions/{emailHash} {
       allow read, write: if false;
     }
 
@@ -90,6 +120,10 @@ service cloud.firestore {
     }
 
     match /auditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /adminAuditLogs/{logId} {
       allow read, write: if false;
     }
 

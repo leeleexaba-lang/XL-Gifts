@@ -1,11 +1,10 @@
 import { FormEvent, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Lock } from 'lucide-react';
+import { ArrowLeft, Lock, Minus, Plus, Trash2 } from 'lucide-react';
 import {
   AppRoute,
-  BankingConfig,
   CartItem,
+  CustomerOrder,
   FulfillmentMethod,
-  OrderRecord,
   Product,
   PublicStoreConfig,
 } from '../types/domain';
@@ -23,7 +22,10 @@ interface CheckoutPageProps {
   items: CartItem[];
   products: Product[];
   config: PublicStoreConfig;
-  onOrderCreated: (order: OrderRecord, banking: BankingConfig) => void;
+  checkoutReadiness: { ready: boolean; message: string };
+  onUpdateQuantity: (cartItemId: string, quantity: number) => void;
+  onRemoveItem: (cartItemId: string) => void;
+  onOrderCreated: (order: CustomerOrder) => void;
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -31,6 +33,9 @@ export function CheckoutPage({
   items,
   products,
   config,
+  checkoutReadiness,
+  onUpdateQuantity,
+  onRemoveItem,
   onOrderCreated,
   onNavigate,
 }: CheckoutPageProps) {
@@ -81,6 +86,47 @@ export function CheckoutPage({
         >
           Browse Collections
         </button>
+      </main>
+    );
+  }
+
+  if (!checkoutReadiness.ready) {
+    return (
+      <main className="max-w-[820px] mx-auto px-4 sm:px-8 py-16 sm:py-20">
+        <div className="bg-[#F7F3EA] border border-[#C6AB74] p-6 sm:p-8 space-y-4">
+          <p className="text-[12px] font-medium text-[#A9894C] tracking-[0.12em]">
+            CHECKOUT TEMPORARILY UNAVAILABLE
+          </p>
+          <h1 className="font-display text-[28px] sm:text-[34px] font-bold text-[#17233C]">
+            Online checkout is temporarily paused
+          </h1>
+          <p className="text-[14px] text-slate-700 leading-relaxed">
+            {checkoutReadiness.message}
+          </p>
+          <p className="text-[13px] text-slate-600 leading-relaxed">
+            Browsing the store and administrator access remain available. No order has been
+            created. You can contact us at{' '}
+            <span className="font-medium text-[#17233C]">{config.contactEmail}</span>
+            {config.whatsappNumber ? ` or ${config.whatsappNumber}` : ''} to place an order
+            directly, or return to your basket later.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => onNavigate({ page: 'shop' })}
+              className="px-6 min-h-[44px] bg-[#17233C] text-white text-[14px] font-medium hover:bg-[#10192C] cursor-pointer"
+            >
+              Continue browsing
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ page: 'legal', pageId: 'contact' })}
+              className="px-6 min-h-[44px] border border-[#17233C] text-[#17233C] text-[14px] font-medium cursor-pointer"
+            >
+              Contact details
+            </button>
+          </div>
+        </div>
       </main>
     );
   }
@@ -150,18 +196,17 @@ export function CheckoutPage({
       });
 
       const payload = (await res.json()) as {
-        order?: OrderRecord;
-        banking?: BankingConfig;
+        order?: CustomerOrder;
         error?: string;
       };
 
-      if (!res.ok || !payload.order || !payload.banking) {
+      if (!res.ok || !payload.order) {
         throw new Error(payload.error || 'Could not place order. Please review your details.');
       }
 
       // Rotate key for any subsequent separate order
       idempotencyKeyRef.current = generateId('idem');
-      onOrderCreated(payload.order, payload.banking);
+      onOrderCreated(payload.order);
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Unable to submit order.');
     } finally {
@@ -499,6 +544,14 @@ export function CheckoutPage({
                 >
                   Delivery Estimates
                 </button>
+                ,{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'legal', pageId: 'returns' })}
+                  className="underline text-[#17233C] cursor-pointer"
+                >
+                  Returns &amp; Cancellation Policy
+                </button>
                 , and{' '}
                 <button
                   type="button"
@@ -558,17 +611,25 @@ export function CheckoutPage({
 
         {/* Right: Sticky Order Summary */}
         <aside className="lg:col-span-5 lg:sticky lg:top-28 bg-[#F6F7F8] border border-[#E5E7EB] p-6 space-y-5">
-          <h2 className="font-display text-[17px] font-semibold text-[#17233C]">
-            Order Summary
-          </h2>
+          <div>
+            <h2 className="font-display text-[17px] font-semibold text-[#17233C]">
+              Order Summary &amp; Review
+            </h2>
+            <p className="text-[12px] text-slate-500 mt-1">
+              Check quantities, colours, sizes and personalisation below. You can change
+              quantities or remove items here; to correct colour, size or personalisation, remove
+              the item and re-add it from its product page before placing your order.
+            </p>
+          </div>
 
           <div className="divide-y divide-[#E5E7EB]">
             {totals.items.map((item, idx) => {
+              const cartItem = items[idx];
               const pers = Object.entries(item.personalisation).filter(([, v]) => v);
               const labelFor = (key: string) =>
                 formatPersonalisationFieldLabel(products, item.productId, key);
               return (
-                <div key={`${item.productId}-${idx}`} className="py-4 flex gap-3.5">
+                <div key={cartItem?.cartItemId ?? `${item.productId}-${idx}`} className="py-4 flex gap-3.5">
                   <div className="w-16 h-14 bg-white border border-[#E5E7EB] shrink-0 overflow-hidden">
                     <SafeImage src={item.image} alt={item.name} className="w-full h-full object-cover" />
                   </div>
@@ -584,6 +645,45 @@ export function CheckoutPage({
                       {item.selectedColour ? ` · ${item.selectedColour}` : ''}
                       {item.selectedSize ? ` · ${item.selectedSize}` : ''}
                     </p>
+                    {cartItem && (
+                      <div className="mt-2 flex items-center gap-2 no-print">
+                        <button
+                          type="button"
+                          aria-label={`Decrease quantity of ${item.name}`}
+                          onClick={() => onUpdateQuantity(cartItem.cartItemId, cartItem.quantity - 1)}
+                          className="inline-flex items-center justify-center w-8 h-8 border border-[#D1D5DB] bg-white text-[#17233C] cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <span className="min-w-[1.5rem] text-center font-medium tabular-nums" aria-live="polite">
+                          {cartItem.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase quantity of ${item.name}`}
+                          onClick={() => onUpdateQuantity(cartItem.cartItemId, cartItem.quantity + 1)}
+                          className="inline-flex items-center justify-center w-8 h-8 border border-[#D1D5DB] bg-white text-[#17233C] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.name} from basket`}
+                          onClick={() => onRemoveItem(cartItem.cartItemId)}
+                          className="inline-flex items-center gap-1 ml-2 min-h-[36px] px-2 text-[12px] text-slate-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Remove</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate({ page: 'product', slug: cartItem.slug })}
+                          className="inline-flex items-center min-h-[36px] px-2 text-[12px] text-[#17233C] underline cursor-pointer"
+                        >
+                          Edit options on product page
+                        </button>
+                      </div>
+                    )}
                     {pers.length > 0 && (
                       <div className="mt-1.5 text-[11px] text-slate-600 space-y-0.5">
                         {pers.map(([k, v]) => (
@@ -623,7 +723,7 @@ export function CheckoutPage({
             ) : (
               <div className="flex justify-between text-[12px] text-slate-500">
                 <span>VAT</span>
-                <span>Not applicable (Sole Proprietor)</span>
+                <span>Not applicable / not VAT registered</span>
               </div>
             )}
             <div className="flex justify-between text-[16px] font-bold text-[#17233C] pt-3 border-t border-[#D1D5DB]">

@@ -3,11 +3,16 @@ import { DocumentStore, StoreError } from '../store/types.ts';
 import { cleanData } from '../store/clean.ts';
 import { sha256HexServer } from '../security.ts';
 import {
+  AcceptedPolicySnapshot,
   BankingConfig,
+  CustomerOrder,
   FulfillmentMethod,
+  LegalPage,
+  OrderBankingSnapshot,
   OrderRecord,
   Product,
   ProductCost,
+  PublicOrderProof,
   PublicStoreConfig,
   OrderItemSummary,
   OrderProof,
@@ -32,6 +37,8 @@ import {
   validatePersonalisation,
 } from '../../src/utils/commerce.ts';
 import { generateTrackingCodeServer } from '../security.ts';
+import { getCheckoutReadiness, CHECKOUT_UNAVAILABLE_MESSAGE } from '../../src/utils/readiness.ts';
+import { buildAcceptedPolicySnapshot, ORDER_POLICY_PAGE_IDS } from '../legalUtils.ts';
 
 const ORDER_COUNTER_PATH = 'counters/orders';
 const MAX_ORDER_SEQUENCE = 999_999;
@@ -62,7 +69,7 @@ export interface CreatedOrder {
   deduplicated: boolean;
   order: OrderRecord;
   lookup: ReturnType<typeof buildLookupRecord>;
-  banking: BankingConfig;
+  banking: OrderBankingSnapshot;
   trackingCodePlain?: string;
 }
 
@@ -117,6 +124,66 @@ function sortByIso<T extends { createdAtIso?: string; uploadedAtIso?: string }>(
   return [...rows].sort((a, b) =>
     (a.createdAtIso ?? a.uploadedAtIso ?? '').localeCompare(b.createdAtIso ?? b.uploadedAtIso ?? ''),
   );
+}
+
+export function toBankingSnapshot(config: BankingConfig | OrderBankingSnapshot): OrderBankingSnapshot {
+  return {
+    bankName: String(config.bankName ?? ''),
+    accountHolder: String(config.accountHolder ?? ''),
+    accountType: String(config.accountType ?? ''),
+    accountNumber: String(config.accountNumber ?? ''),
+    branchCode: String(config.branchCode ?? ''),
+    paymentInstructions: String(config.paymentInstructions ?? ''),
+    isConfigured: config.isConfigured === true,
+  };
+}
+
+export function toPublicProof(proof: OrderProof): PublicOrderProof {
+  return {
+    id: String(proof.id ?? ''),
+    fileName: String(proof.fileName ?? ''),
+    ...(proof.mimeType ? { mimeType: proof.mimeType } : {}),
+    ...(typeof proof.sizeBytes === 'number' ? { sizeBytes: proof.sizeBytes } : {}),
+    kind: String(proof.kind ?? 'deposit'),
+    ...(proof.note ? { note: proof.note } : {}),
+    uploadedAtIso: asIso(proof.uploadedAtIso),
+  };
+}
+
+/**
+ * Strips internal/supplier/audit fields from an order before it is returned to
+ * the customer who placed it. Never expose supplier costs, internal notes,
+ * actual delivery costs, supplier tracking, lookup/tracking hashes,
+ * idempotency keys, audit logs or payment confirmation internals.
+ */
+export function toCustomerOrder(
+  order: OrderRecord,
+  fallbackBanking?: BankingConfig | OrderBankingSnapshot,
+): CustomerOrder {
+  const {
+    lookupHash: _lookupHash,
+    trackingCodeHash: _trackingCodeHash,
+    idempotencyKey: _idempotencyKey,
+    supplierCost: _supplierCost,
+    actualDeliveryCost: _actualDeliveryCost,
+    internalNotes: _internalNotes,
+    supplierTracking: _supplierTracking,
+    auditLogs: _auditLogs,
+    payments: _payments,
+    proofs,
+    bankingSnapshot,
+    acceptedPolicies,
+    ...rest
+  } = order;
+
+  return {
+    ...rest,
+    proofs: (proofs ?? []).map(toPublicProof),
+    bankingSnapshot:
+      bankingSnapshot ??
+      (fallbackBanking ? toBankingSnapshot(fallbackBanking) : toBankingSnapshot(DEFAULT_BANKING_CONFIG)),
+    acceptedPolicies: acceptedPolicies ?? [],
+  };
 }
 
 export function buildLookupRecord(order: OrderRecord) {
@@ -211,6 +278,11 @@ export class OrderService {
 
       const publicConfig = await this.readPublicConfig(tx);
       const bankingConfig = await this.readBankingConfig(tx);
+
+      const readiness = getCheckoutReadiness(publicConfig, bankingConfig);
+      if (!readiness.ready) {
+        throw new StoreError(503, CHECKOUT_UNAVAILABLE_MESSAGE);
+      }
 
       const fulfillmentMethod: FulfillmentMethod =
         input.fulfillmentMethod === 'collection' && publicConfig.collectionEnabled
@@ -322,7 +394,17 @@ export class OrderService {
       });
 
       const totals = calculateCartTotals(validatedCart, fulfillmentMethod, publicConfig);
-      const finalLookupHash = sha256HexServer(`xlmedia:v1:${orderNumber}:${input.customerEmail}`);
+      const normalizedCustomerEmail = input.customerEmail.trim().toLowerCase();
+      const finalLookupHash = sha256HexServer(`xlmedia:v1:${orderNumber}:${normalizedCustomerEmail}`);
+
+      const acceptedPolicies: AcceptedPolicySnapshot[] = [];
+      for (const pageId of ORDER_POLICY_PAGE_IDS) {
+        const storedPage = await tx.get(`legalPages/${pageId}`);
+        const fallbackPage = DEFAULT_LEGAL_PAGES.find((page) => page.id === pageId);
+        const page = (storedPage as unknown as LegalPage | null) ?? fallbackPage;
+        const snapshot = buildAcceptedPolicySnapshot(page, nowIso);
+        if (snapshot) acceptedPolicies.push(snapshot);
+      }
       const finalTrackingHash = sha256HexServer(
         `xlmedia:v1:${orderNumber}:${trackingCodePlain.toLowerCase()}`,
       );
@@ -335,7 +417,7 @@ export class OrderService {
         idempotencyKey: input.idempotencyKey,
         status: 'Awaiting Deposit',
         customerName: input.customerName,
-        customerEmail: input.customerEmail,
+        customerEmail: normalizedCustomerEmail,
         customerPhone: input.customerPhone,
         fulfillmentMethod,
         deliveryAddress: fulfillmentMethod === 'delivery' ? input.deliveryAddress ?? '' : '',
@@ -363,7 +445,10 @@ export class OrderService {
           : 'Estimated 2–5 working days after payment verification',
         internalNotes: '',
         publicNote: '',
-        isSample: !bankingConfig.isConfigured,
+        isSample: false,
+        bankingSnapshot: toBankingSnapshot(bankingConfig),
+        acceptedPolicies,
+        policyAcceptedAtIso: nowIso,
         createdAtIso: nowIso,
         updatedAtIso: nowIso,
         proofs: [],
@@ -405,7 +490,7 @@ export class OrderService {
         orderId,
         order,
         lookup,
-        bankingConfig,
+        bankingSnapshot: order.bankingSnapshot!,
       };
     });
 
@@ -418,7 +503,9 @@ export class OrderService {
         deduplicated: true,
         order: existing,
         lookup: buildLookupRecord(existing),
-        banking: await this.readBankingConfig(),
+        banking:
+          existing.bankingSnapshot ??
+          toBankingSnapshot(await this.readBankingConfig()),
       };
     }
 
@@ -426,7 +513,7 @@ export class OrderService {
       deduplicated: false,
       order: outcome.order!,
       lookup: outcome.lookup!,
-      banking: outcome.bankingConfig!,
+      banking: outcome.bankingSnapshot!,
       trackingCodePlain,
     };
   }
@@ -472,35 +559,33 @@ export class OrderService {
     verifier: string,
   ): Promise<{
     lookup: ReturnType<typeof buildLookupRecord>;
-    lookupHash: string;
-    proofs: Array<{ id: string; fileName: string; kind: string; uploadedAtIso: string }>;
-    banking: BankingConfig;
+    proofs: PublicOrderProof[];
+    banking: OrderBankingSnapshot;
     collectionLocation: string;
     collectionInstructions: string;
   } | null> {
-    const hash = sha256HexServer(`xlmedia:v1:${orderNumber}:${verifier.toLowerCase()}`);
+    const hash = sha256HexServer(
+      `xlmedia:v1:${orderNumber.trim().toUpperCase()}:${verifier.trim().toLowerCase()}`,
+    );
     const lookup = await this.store.get(`orderLookups/${hash}`);
     if (!lookup) return null;
 
     const orderId = String(lookup.orderId ?? '');
-    const proofSnapshots = orderId
-      ? await this.store.list(`orders/${orderId}/proofs`, { limit: 200 })
-      : [];
-
-    const publicConfig = await this.readPublicConfig();
+    const [proofSnapshots, orderRaw, publicConfig] = await Promise.all([
+      orderId ? this.store.list(`orders/${orderId}/proofs`, { limit: 200 }) : Promise.resolve([]),
+      orderId ? this.store.get(`orders/${orderId}`) : Promise.resolve(null),
+      this.readPublicConfig(),
+    ]);
+    const storedSnapshot = orderRaw?.bankingSnapshot as OrderBankingSnapshot | undefined;
 
     return {
       lookup: lookup as unknown as ReturnType<typeof buildLookupRecord>,
-      lookupHash: hash,
       proofs: sortByIso(
-        proofSnapshots.map((entry) => ({
-          id: String(entry.data.id ?? ''),
-          fileName: String(entry.data.fileName ?? ''),
-          kind: String(entry.data.kind ?? ''),
-          uploadedAtIso: asIso(entry.data.uploadedAtIso),
-        })),
+        proofSnapshots.map((entry) => toPublicProof(entry.data as unknown as OrderProof)),
       ),
-      banking: await this.readBankingConfig(),
+      banking: storedSnapshot
+        ? toBankingSnapshot(storedSnapshot)
+        : toBankingSnapshot(await this.readBankingConfig()),
       collectionLocation: publicConfig.collectionLocation,
       collectionInstructions: publicConfig.collectionInstructions,
     };
@@ -511,17 +596,21 @@ export class OrderService {
   }
 
   /**
-   * Resolves an order from an order number plus the customer's lookup/tracking
-   * token, and confirms the token actually belongs to that reference.
+   * Resolves an order from an order number plus the customer's plaintext
+   * verifier (checkout email or private tracking code). The hash is never
+   * returned to the browser.
    */
   async findOrderForProof(
     orderNumber: string,
-    verifierHash: string,
+    verifier: string,
   ): Promise<{ orderId: string; lookupHash: string; trackingCodeHash?: string } | null> {
-    if (!/^[a-f0-9]{64}$/.test(verifierHash)) return null;
+    const cleanOrder = orderNumber.trim().toUpperCase();
+    const cleanVerifier = verifier.trim().toLowerCase();
+    if (!cleanOrder || cleanVerifier.length < 4) return null;
+    const verifierHash = sha256HexServer(`xlmedia:v1:${cleanOrder}:${cleanVerifier}`);
     const lookup = await this.store.get(`orderLookups/${verifierHash}`);
     if (!lookup) return null;
-    if (String(lookup.orderNumber ?? '') !== orderNumber) return null;
+    if (String(lookup.orderNumber ?? '') !== cleanOrder) return null;
     return {
       orderId: String(lookup.orderId ?? ''),
       lookupHash: verifierHash,

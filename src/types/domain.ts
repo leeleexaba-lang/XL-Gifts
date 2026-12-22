@@ -174,8 +174,40 @@ export interface OrderProof {
   sizeBytes: number;
   kind: 'deposit' | 'balance' | 'additional';
   note?: string;
-  lookupHash: string;
+  /** Internal lookup/verifier hash. Never returned in customer/public responses. */
+  lookupHash?: string;
   uploadedAtIso: string;
+}
+
+/** Customer-safe proof metadata (no lookup/verifier hashes). */
+export interface PublicOrderProof {
+  id: string;
+  orderId?: string;
+  fileId?: string;
+  fileName: string;
+  mimeType?: 'image/png' | 'image/jpeg' | 'application/pdf';
+  sizeBytes?: number;
+  kind: 'deposit' | 'balance' | 'additional' | string;
+  note?: string;
+  uploadedAtIso: string;
+}
+
+export interface OrderBankingSnapshot {
+  bankName: string;
+  accountHolder: string;
+  accountType: string;
+  accountNumber: string;
+  branchCode: string;
+  paymentInstructions: string;
+  isConfigured: boolean;
+}
+
+export interface AcceptedPolicySnapshot {
+  pageId: string;
+  title: string;
+  version: string;
+  contentHash: string;
+  acceptedAtIso: string;
 }
 
 export interface OrderPayment {
@@ -240,12 +272,43 @@ export interface OrderRecord {
   publicNote?: string;
   balanceRequestedAt?: string;
   isSample?: boolean;
+  /** Per-order banking snapshot captured at order creation; later bank edits never rewrite it. */
+  bankingSnapshot?: OrderBankingSnapshot;
+  /** Policy versions accepted at checkout; later legal edits never rewrite historical orders. */
+  acceptedPolicies?: AcceptedPolicySnapshot[];
+  policyAcceptedAtIso?: string;
   createdAtIso: string;
   updatedAtIso: string;
   proofs?: OrderProof[];
   payments?: OrderPayment[];
   auditLogs?: AuditLogEntry[];
 }
+
+/**
+ * Customer-safe order DTO returned to the placing customer (order creation
+ * response and confirmation screen). Deliberately excludes supplier costs,
+ * internal notes, delivery/supplier costs, supplier tracking, lookup/tracking
+ * hashes, idempotency key and audit logs.
+ */
+export type CustomerOrder = Omit<
+  OrderRecord,
+  | 'lookupHash'
+  | 'trackingCodeHash'
+  | 'idempotencyKey'
+  | 'supplierCost'
+  | 'actualDeliveryCost'
+  | 'internalNotes'
+  | 'supplierTracking'
+  | 'proofs'
+  | 'payments'
+  | 'auditLogs'
+  | 'bankingSnapshot'
+> & {
+  proofs: PublicOrderProof[];
+  bankingSnapshot: OrderBankingSnapshot;
+  acceptedPolicies: AcceptedPolicySnapshot[];
+  trackingCodePlain?: string;
+};
 
 export interface OrderLookupRecord {
   orderId: string;
@@ -286,6 +349,25 @@ export interface PublicStoreConfig {
   legalSellerName: string;
   legalDisclosure: string;
   registrationNumber: string;
+  /** Physical business address (ECTA s43). */
+  physicalAddress: string;
+  /** Address for legal service / notices (ECTA s43). */
+  legalServiceAddress: string;
+  /** Collection point address when collection is offered. */
+  collectionAddress: string;
+  /** Optional courier / returns address. */
+  courierReturnsAddress: string;
+  businessPhone: string;
+  websiteUrl: string;
+  supportHours: string;
+  supportResponseTime: string;
+  deliveryTimeframe: string;
+  returnsPolicySummary: string;
+  accreditationDetails: string;
+  popiaInformationOfficerName: string;
+  popiaInformationOfficerEmail: string;
+  popiaInformationOfficerPhone: string;
+  informationRegulatorContact: string;
   deliveryPolicySummary: string;
   standardDeliveryFee: number;
   freeDeliveryThreshold: number;
@@ -312,6 +394,10 @@ export interface BankingConfig {
   branchCode: string;
   paymentInstructions: string;
   isConfigured: boolean;
+  lastVerifiedAtIso?: string;
+  lastVerifiedBy?: string;
+  lastChangedAtIso?: string;
+  lastChangedBy?: string;
 }
 
 export interface IntegrationsConfig {
@@ -332,6 +418,9 @@ export interface LegalPage {
   subtitle: string;
   content: string;
   lastReviewed: string;
+  version?: string;
+  contentHash?: string;
+  updatedAtIso?: string;
 }
 
 export interface EmailTemplate {
@@ -390,5 +479,6 @@ export type AppRoute =
   | { page: 'checkout' }
   | { page: 'order-confirmation'; orderNumber: string }
   | { page: 'track'; orderNumber?: string }
+  | { page: 'unsubscribe'; token?: string }
   | { page: 'legal'; pageId: string }
   | { page: 'admin'; tab?: string };

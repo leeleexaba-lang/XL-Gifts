@@ -15,6 +15,7 @@ import {
   renderTemplateText,
 } from '../../utils/commerce';
 import { generateId } from '../../utils/crypto';
+import { copyText as copyTextToClipboard } from '../../utils/browserCompat';
 
 interface AdminOrdersTabProps {
   orders: OrderRecord[];
@@ -225,6 +226,9 @@ export function AdminOrdersTab({
       (tpl.id === 'order_received' || tpl.id === 'deposit_reminder') && selected.amountPaid === 0
         ? Math.max(0, selected.total - selected.depositRequired)
         : selected.balanceRemaining;
+    // Always render bank details from the order's own snapshot so historical
+    // orders keep the banking details the customer was originally given.
+    const bankingForOrder = selected.bankingSnapshot ?? banking;
     const vars: Record<string, string> = {
       orderNumber: selected.orderNumber,
       customerName: selected.customerName,
@@ -240,11 +244,11 @@ export function AdminOrdersTab({
       fulfillmentMethod:
         selected.fulfillmentMethod === 'collection' ? 'scheduled collection' : 'courier delivery',
       publicNote: selected.publicNote || 'No additional notes.',
-      bankName: banking.bankName,
-      accountHolder: banking.accountHolder,
-      accountType: banking.accountType,
-      accountNumber: banking.accountNumber,
-      branchCode: banking.branchCode,
+      bankName: bankingForOrder.bankName,
+      accountHolder: bankingForOrder.accountHolder,
+      accountType: bankingForOrder.accountType,
+      accountNumber: bankingForOrder.accountNumber,
+      branchCode: bankingForOrder.branchCode,
     };
     return {
       subject: renderTemplateText(tpl.subject, vars),
@@ -254,7 +258,7 @@ export function AdminOrdersTab({
   }, [selected, templates, selectedTplId, banking]);
 
   const copyStr = async (key: string, value: string) => {
-    await navigator.clipboard?.writeText(value).catch(() => {});
+    await copyTextToClipboard(value);
     setCopiedMsg(key);
     setTimeout(() => setCopiedMsg(null), 1800);
   };
@@ -460,6 +464,35 @@ export function AdminOrdersTab({
                     ))}
                   </div>
                 </div>
+
+                {(selected.bankingSnapshot || (selected.acceptedPolicies && selected.acceptedPolicies.length > 0)) && (
+                  <div className="bg-[#F6F7F8] border border-[#E5E7EB] p-4 space-y-2 text-[12px]">
+                    {selected.bankingSnapshot && (
+                      <div>
+                        <p className="font-semibold text-[#17233C]">Banking snapshot shown to customer</p>
+                        <p className="text-slate-600">
+                          {selected.bankingSnapshot.bankName} · {selected.bankingSnapshot.accountHolder} ·{' '}
+                          {selected.bankingSnapshot.accountType} · {selected.bankingSnapshot.accountNumber} ·{' '}
+                          branch {selected.bankingSnapshot.branchCode}
+                        </p>
+                      </div>
+                    )}
+                    {selected.acceptedPolicies && selected.acceptedPolicies.length > 0 && (
+                      <div>
+                        <p className="font-semibold text-[#17233C]">
+                          Policy versions accepted at checkout
+                        </p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
+                          {selected.acceptedPolicies.map((policy) => (
+                            <span key={policy.pageId}>
+                              {policy.title}: <span className="font-mono">{policy.version}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Uploaded Proof of Payment Files */}
                 <div className="space-y-2">

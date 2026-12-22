@@ -10,7 +10,7 @@ import {
 import { AdminAuth, adminActorOf, sendAdminDecision } from './adminAuth.ts';
 import { FileStorage } from './fileStorage.ts';
 import { CatalogueService } from './services/catalogue.ts';
-import { OrderService, buildLookupRecord } from './services/orders.ts';
+import { OrderService, buildLookupRecord, toCustomerOrder, toPublicProof } from './services/orders.ts';
 import { DocumentStore, StoreError } from './store/types.ts';
 import {
   FulfillmentMethod,
@@ -20,6 +20,14 @@ import {
   OrderStatus,
 } from '../src/types/domain.ts';
 import { isOrderNumberFormat, isValidEmail, isValidPhone, renderTemplateText } from '../src/utils/commerce.ts';
+import {
+  buildBackupPayload,
+  decryptBackup,
+  encryptBackup,
+  restoreBackup,
+  summariseRestore,
+  type BackupEnvelope,
+} from './backup.ts';
 
 export interface AppDependencies {
   store: DocumentStore;
@@ -65,7 +73,9 @@ function asyncRoute(fn: AsyncRoute): RequestHandler {
         res.status(error.status).json({ error: error.message });
         return;
       }
-      console.error('[api] unhandled route error', error);
+      // Never log request bodies, tokens, PII or administrator emails.
+      const safePath = req.path.replace(/\/[A-Za-z0-9_-]{12,}/g, '/:id');
+      console.error('[api] unhandled route error', req.method, safePath);
       res.status(500).json({ error: 'An unexpected server error occurred.' });
     });
   };
@@ -96,20 +106,62 @@ function getEnvIntegrationStatus() {
   };
 }
 
+
+async function normaliseBackupFile(file: unknown): Promise<string | BackupEnvelope> {
+  if (typeof file === 'string') return file;
+  if (file && typeof file === 'object' && !Array.isArray(file)) {
+    return file as BackupEnvelope;
+  }
+  throw new StoreError(400, 'Provide a valid encrypted backup file.');
+}
+
 export function createApp(deps: AppDependencies): express.Express {
-  const { orders, catalogue, files, admin, backend } = deps;
+  const { store, orders, catalogue, files, admin, backend } = deps;
   const app = express();
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '8mb' }));
+  const jsonParser = express.json({ limit: '8mb' });
+  const backupJsonParser = express.json({ limit: '64mb' });
+  // Backup export/validate/restore payloads can be much larger than normal
+  // API bodies; parsing them with a separate limit keeps ordinary routes
+  // tightly bounded.
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/admin/backup')) {
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
+
+  const isProduction = process.env.NODE_ENV === 'production';
+  const contentSecurityPolicy = [
+    "default-src 'self'",
+    // `data:` is required by @vitejs/plugin-legacy's inline modern-browser
+    // detection module (`import 'data:text/javascript,...'`). Without it the
+    // modern entry guard fails in production and both bundles can run.
+    `script-src 'self' 'unsafe-inline' data: https://apis.google.com https://www.gstatic.com https://*.firebaseapp.com https://*.google.com${isProduction ? '' : " 'unsafe-eval'"}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob: https:",
+    `connect-src 'self' https://*.googleapis.com https://*.google.com https://*.firebaseio.com https://*.firebaseapp.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com wss://*.firebaseio.com${isProduction ? '' : ' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*'}`,
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://*.google.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    ...(isProduction ? ['upgrade-insecure-requests'] : []),
+  ].join('; ');
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     // The store is not intended to be embedded by third parties.
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', contentSecurityPolicy);
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -130,6 +182,21 @@ export function createApp(deps: AppDependencies): express.Express {
     asyncRoute(async (_req, res) => {
       await catalogue.ensureSeeded();
       res.json(await catalogue.bootstrap());
+    }),
+  );
+
+  app.get(
+    '/api/legal/paia-manual',
+    asyncRoute(async (req, res) => {
+      const { fileName, text } = await catalogue.paiaManualText();
+      const download = req.query.download === '1' || req.query.download === 'true';
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `${download ? 'attachment' : 'inline'}; filename="${fileName}"`,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(text);
     }),
   );
 
@@ -195,13 +262,14 @@ export function createApp(deps: AppDependencies): express.Express {
         items,
       });
 
+      const customerOrder = toCustomerOrder(result.order, result.banking);
       res.status(result.deduplicated ? 200 : 201).json({
         deduplicated: result.deduplicated,
         order: result.trackingCodePlain
-          ? { ...result.order, trackingCodePlain: result.trackingCodePlain }
-          : result.order,
+          ? { ...customerOrder, trackingCodePlain: result.trackingCodePlain }
+          : customerOrder,
         lookup: result.lookup,
-        banking: result.banking,
+        banking: customerOrder.bankingSnapshot,
       });
     }),
   );
@@ -245,7 +313,7 @@ export function createApp(deps: AppDependencies): express.Express {
     asyncRoute(async (req, res) => {
       const body = (req.body ?? {}) as {
         orderNumber?: string;
-        lookupHash?: string;
+        verifier?: string;
         kind?: 'deposit' | 'balance' | 'additional';
         fileName?: string;
         dataBase64?: string;
@@ -253,9 +321,9 @@ export function createApp(deps: AppDependencies): express.Express {
       };
 
       const cleanOrder = String(body.orderNumber ?? '').trim().toUpperCase();
-      const lookupHash = String(body.lookupHash ?? '').trim().toLowerCase();
-      if (!isOrderNumberFormat(cleanOrder) || !/^[a-f0-9]{64}$/.test(lookupHash)) {
-        throw new StoreError(400, 'Invalid order reference or verification token.');
+      const verifier = String(body.verifier ?? '').trim();
+      if (!isOrderNumberFormat(cleanOrder) || verifier.length < 4 || verifier.length > 254) {
+        throw new StoreError(400, 'Enter your order number and the checkout email or tracking code.');
       }
 
       const rawBase64 = String(body.dataBase64 ?? '').replace(/^data:[^;]+;base64,/, '');
@@ -280,7 +348,7 @@ export function createApp(deps: AppDependencies): express.Express {
         );
       }
 
-      const target = await orders.findOrderForProof(cleanOrder, lookupHash);
+      const target = await orders.findOrderForProof(cleanOrder, verifier);
       if (!target) {
         throw new StoreError(
           404,
@@ -305,14 +373,13 @@ export function createApp(deps: AppDependencies): express.Express {
         sizeBytes: buffer.length,
         kind,
         note: String(body.note ?? '').trim().slice(0, 300) || undefined,
-        lookupHash,
         uploadedAtIso: nowIso,
       };
 
       try {
         const result = await orders.addProof({
           orderNumber: cleanOrder,
-          lookupHash,
+          lookupHash: target.lookupHash,
           proof,
         });
 
@@ -324,7 +391,7 @@ export function createApp(deps: AppDependencies): express.Express {
           kind,
           uploadedAtIso: nowIso,
           orderStatus: result.orderStatus,
-          proof,
+          proof: toPublicProof(result.proof),
         });
       } catch (error) {
         // Never leave an orphan proof file when the order could not record it.
@@ -336,6 +403,7 @@ export function createApp(deps: AppDependencies): express.Express {
 
   app.get(
     '/api/uploads/proof/:fileId',
+    admin.requireAdmin,
     asyncRoute(async (req, res) => {
       const fileId = String(req.params.fileId ?? '');
       if (!/^[a-zA-Z0-9_-]+\.(png|jpg|webp|pdf)$/.test(fileId)) {
@@ -344,21 +412,6 @@ export function createApp(deps: AppDependencies): express.Express {
 
       const meta = await orders.getUploadMeta(fileId);
       if (!meta) throw new StoreError(404, 'Proof document not found.');
-
-      const tokenQuery = String(req.query.token ?? '').trim().toLowerCase();
-      const hasMatchingHash =
-        /^[a-f0-9]{64}$/.test(tokenQuery) &&
-        (meta.lookupHash === tokenQuery || meta.trackingCodeHash === tokenQuery);
-
-      let isAdmin = false;
-      if (!hasMatchingHash) {
-        const decision = await admin.resolve(req);
-        isAdmin = decision.ok;
-      }
-
-      if (!hasMatchingHash && !isAdmin) {
-        throw new StoreError(403, 'Not authorised to view this proof of payment.');
-      }
 
       const stream = await files.stream('proofs', fileId);
       if (!stream) throw new StoreError(404, 'Proof document not found.');
@@ -404,14 +457,55 @@ export function createApp(deps: AppDependencies): express.Express {
     '/api/newsletter',
     enforceLimit(publicFormLimiter),
     asyncRoute(async (req, res) => {
-      const { email, consent } = (req.body ?? {}) as { email?: string; consent?: boolean };
+      const { email, consent, source } = (req.body ?? {}) as {
+        email?: string;
+        consent?: boolean;
+        source?: string;
+      };
       const cleanEmail = String(email ?? '').trim().toLowerCase();
       if (!isValidEmail(cleanEmail)) throw new StoreError(400, 'Please enter a valid email address.');
-      if (!consent) {
+      if (consent !== true) {
         throw new StoreError(400, 'Please confirm your consent to receive updates from XL Media.');
       }
-      await catalogue.subscribeNewsletter(cleanEmail);
+      await catalogue.subscribeNewsletter(
+        cleanEmail,
+        String(source ?? 'website_newsletter_form').trim().slice(0, 80) || 'website_newsletter_form',
+      );
       res.status(201).json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/newsletter/unsubscribe',
+    enforceLimit(publicFormLimiter),
+    asyncRoute(async (req, res) => {
+      const { token, email } = (req.body ?? {}) as { token?: string; email?: string };
+      const cleanToken = String(token ?? '').trim();
+      const cleanEmail = String(email ?? '').trim().toLowerCase();
+      if (!cleanToken && !cleanEmail) {
+        throw new StoreError(400, 'Please provide your email address or unsubscribe link.');
+      }
+      if (cleanEmail && !isValidEmail(cleanEmail)) {
+        throw new StoreError(400, 'Please enter a valid email address.');
+      }
+      await catalogue.unsubscribeNewsletter({
+        token: cleanToken || undefined,
+        email: cleanEmail || undefined,
+      });
+      res.json({ ok: true });
+    }),
+  );
+
+  app.get(
+    '/api/newsletter/unsubscribe',
+    enforceLimit(publicFormLimiter),
+    asyncRoute(async (req, res) => {
+      const cleanToken = String(req.query.token ?? '').trim();
+      if (!cleanToken) {
+        throw new StoreError(400, 'Missing unsubscribe token.');
+      }
+      await catalogue.unsubscribeNewsletter({ token: cleanToken });
+      res.json({ ok: true });
     }),
   );
 
@@ -467,6 +561,89 @@ export function createApp(deps: AppDependencies): express.Express {
   // -------------------------------------------------------------------------
   // Protected administrator API
   // -------------------------------------------------------------------------
+
+  app.post(
+    '/api/admin/backup/export',
+    admin.requireAdmin,
+    backupJsonParser,
+    asyncRoute(async (req, res) => {
+      const passphrase = String((req.body ?? {}).passphrase ?? '');
+      const payload = await buildBackupPayload(store);
+      const envelope = encryptBackup(payload, passphrase);
+      const documentCount = Object.keys(payload.documents).length;
+      await catalogue.recordAdminAudit({
+        actor: adminActorOf(req),
+        action: 'backup_exported',
+        entity: 'backup',
+        entityId: 'export',
+        summary: `Encrypted backup exported (${documentCount} document(s)).`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        fileName: `xl-media-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        envelope,
+        summary: {
+          valid: true,
+          dryRun: false,
+          totalDocuments: documentCount,
+          existingDocuments: 0,
+          newDocuments: documentCount,
+          collections: payload.counts,
+          exportedAtIso: payload.exportedAtIso,
+        },
+      });
+    }),
+  );
+
+  app.post(
+    '/api/admin/backup/validate',
+    admin.requireAdmin,
+    backupJsonParser,
+    asyncRoute(async (req, res) => {
+      const body = (req.body ?? {}) as { file?: unknown; passphrase?: string };
+      const payload = decryptBackup(
+        await normaliseBackupFile(body.file),
+        String(body.passphrase ?? ''),
+      );
+      const summary = await summariseRestore(store, payload, true);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ summary });
+    }),
+  );
+
+  app.post(
+    '/api/admin/backup/restore',
+    admin.requireAdmin,
+    backupJsonParser,
+    asyncRoute(async (req, res) => {
+      const body = (req.body ?? {}) as {
+        file?: unknown;
+        passphrase?: string;
+        confirmation?: string;
+      };
+      const payload = decryptBackup(
+        await normaliseBackupFile(body.file),
+        String(body.passphrase ?? ''),
+      );
+      const preview = await summariseRestore(store, payload, false);
+      const result = await restoreBackup(store, payload, String(body.confirmation ?? ''));
+      await catalogue.recordAdminAudit({
+        actor: adminActorOf(req),
+        action: 'backup_restored',
+        entity: 'backup',
+        entityId: 'restore',
+        summary: `Backup restored (${result.totalDocuments} document(s) written; no live documents deleted).`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        summary: {
+          ...preview,
+          dryRun: false,
+          restoredDocuments: result.totalDocuments,
+        },
+      });
+    }),
+  );
 
   app.get(
     '/api/admin/state',
@@ -767,6 +944,10 @@ export function createApp(deps: AppDependencies): express.Express {
     const status = (error as { status?: number })?.status;
     if (status === 400) {
       res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    if (status === 413) {
+      res.status(413).json({ error: 'Request body is too large.' });
       return;
     }
     next(error);

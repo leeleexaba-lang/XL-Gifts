@@ -34,6 +34,10 @@ export function Footer({ config, departments, legalPages, onNavigate }: FooterPr
               <p>{config.operatingArea}</p>
               <p>Trading structure: {config.legalEntityType}</p>
               <p>Seller: {config.legalSellerName}</p>
+              {config.physicalAddress && <p>Physical address: {config.physicalAddress}</p>}
+              {config.legalServiceAddress && (
+                <p>Address for legal service: {config.legalServiceAddress}</p>
+              )}
             </div>
           </div>
 
@@ -88,9 +92,19 @@ export function Footer({ config, departments, legalPages, onNavigate }: FooterPr
                 <span className="break-all">{config.contactEmail}</span>
               </p>
               <p>
+                <span className="text-white/50 block text-[11px]">Business Telephone</span>
+                <span>{config.businessPhone}</span>
+              </p>
+              <p>
                 <span className="text-white/50 block text-[11px]">WhatsApp / Phone</span>
                 <span>{config.whatsappNumber}</span>
               </p>
+              {config.websiteUrl && (
+                <p>
+                  <span className="text-white/50 block text-[11px]">Website</span>
+                  <span className="break-all">{config.websiteUrl}</span>
+                </p>
+              )}
               <p>
                 <span className="text-white/50 block text-[11px]">Payment Method</span>
                 <span>Bank EFT (ZAR · Manual verification)</span>
@@ -104,6 +118,19 @@ export function Footer({ config, departments, legalPages, onNavigate }: FooterPr
                 className="text-white hover:text-[#C6AB74] underline underline-offset-4 cursor-pointer"
               >
                 Track an Existing Order
+              </button>
+              <a
+                href="/api/legal/paia-manual?download=1"
+                className="text-white/80 hover:text-white underline underline-offset-4"
+              >
+                Download PAIA Manual
+              </a>
+              <button
+                type="button"
+                onClick={() => onNavigate({ page: 'unsubscribe' })}
+                className="text-white/80 hover:text-white underline underline-offset-4 cursor-pointer"
+              >
+                Unsubscribe from updates
               </button>
               <button
                 type="button"

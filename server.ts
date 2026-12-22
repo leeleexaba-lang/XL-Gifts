@@ -18,14 +18,17 @@ function fatal(message: string, error: unknown): never {
 
 async function startServer() {
   const { app: firebaseApp, error } = initFirebaseAdmin();
-  const adminMailbox = process.env.ADMIN_EMAILS || 'leeleexaba@gmail.com';
-  if (!String(process.env.ADMIN_EMAILS ?? '').trim()) {
-    const warning = `ADMIN_EMAILS is not set; using the bootstrap administrator (${adminMailbox}). Set it before going live.`;
+  const adminAllowlistConfigured = Boolean(String(process.env.ADMIN_EMAILS ?? '').trim());
+  if (!adminAllowlistConfigured) {
+    const warning =
+      'ADMIN_EMAILS is not set; using the built-in bootstrap administrator. Set it before going live.';
     if (isProduction) console.warn(`[auth] WARNING: ${warning}`);
     else console.log(`[auth] ${warning}`);
   }
   console.log(`[firebase] admin sdk: ${firebaseApp ? 'initialised' : `unavailable (${error})`}`);
-  console.log(`[auth] administrator allowlist: ${adminMailbox}`);
+  console.log(
+    `[auth] administrator allowlist: ${adminAllowlistConfigured ? 'configured via ADMIN_EMAILS' : 'bootstrap fallback'}`,
+  );
 
   // Production refuses to start without Firestore rather than persisting orders
   // to a container filesystem that disappears on the next deploy.
@@ -50,6 +53,9 @@ async function startServer() {
   // asynchronous driver error after the port is already open.
   try {
     await catalogue.ensureSeeded();
+    // Upgrade only untouched placeholder legal pages and add the PAIA page;
+    // edited pages are never overwritten.
+    await catalogue.ensureLegalPagesCurrent();
     // Reconcile once per start so a restored or reset counter cannot reissue an
     // existing reference. Per-checkout creation only bootstraps when missing.
     await orders.ensureOrderCounter();

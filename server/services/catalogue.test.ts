@@ -8,12 +8,15 @@ import { CatalogueService } from './catalogue.ts';
 import { OrderService } from './orders.ts';
 import { StoreError } from '../store/types.ts';
 import type { Product, ProductCost } from '../../src/types/domain.ts';
+import { configureCheckoutReady } from '../testHelpers.ts';
+import { getCheckoutReadiness } from '../../src/utils/readiness.ts';
 
 async function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xl-catalogue-'));
   const store = new LocalDocumentStore(path.join(dir, 'store.json'));
   const catalogue = new CatalogueService(store);
   await catalogue.ensureSeeded();
+  await configureCheckoutReady(catalogue);
   const orders = new OrderService(store);
   const products = (await store.list('products', { limit: 100 })).map(
     (snapshot) => snapshot.data as unknown as Product,
@@ -378,4 +381,198 @@ test('store settings validate logo and favicon URLs', async () => {
   const cleared = await catalogue.saveSettings({ publicConfig: { logoUrl: '   ' } }, actor);
   assert.equal(cleared.publicConfig.logoUrl, '');
   assert.equal(cleared.publicConfig.logoLightUrl, 'https://cdn.example.com/logo-light.webp');
+});
+
+test('changing bank identity resets verification while routine contact edits keep checkout ready', async () => {
+  const { catalogue, orders, build, baseCost, validPersonalisation } = await fixture();
+  const actor = 'owner@xlmedia.co.za';
+  const product = build({ status: 'published', availability: 'available', price: 500 });
+  await catalogue.saveProduct(product, baseCost(product.id), actor);
+  const created = await orders.createOrder({
+    customerName: 'Snapshot Buyer',
+    customerEmail: 'snapshot@example.co.za',
+    customerPhone: '082 555 4321',
+    fulfillmentMethod: 'collection',
+    items: [
+      {
+        productId: product.id,
+        quantity: 1,
+        selectedColour: product.colours[0]?.name,
+        selectedSize: product.sizes[0],
+        personalisation: validPersonalisation(product),
+      },
+    ],
+  });
+  assert.ok(created.order.bankingSnapshot);
+
+  // Routine contact/support changes must not disable checkout or reset banking.
+  const contactEdit = await catalogue.saveSettings(
+    {
+      publicConfig: {
+        contactEmail: 'support@xlmedia.co.za',
+        supportHours: 'Mon–Fri 09:00–17:00',
+        popiaInformationOfficerName: 'Test Proprietor',
+      },
+    },
+    actor,
+  );
+  assert.equal(contactEdit.bankingChanged, false);
+  assert.equal(contactEdit.bankingVerificationReset, false);
+  assert.equal(contactEdit.bankingConfig.isConfigured, true);
+  assert.equal(getCheckoutReadiness(contactEdit.publicConfig, contactEdit.bankingConfig).ready, true);
+
+  // Even if isConfigured:true is submitted with new bank identity details,
+  // verification is forcibly reset until a separate explicit save.
+  const changed = await catalogue.saveSettings(
+    { bankingConfig: { accountNumber: '9876543210', isConfigured: true } },
+    actor,
+  );
+  assert.equal(changed.bankingChanged, true);
+  assert.equal(changed.bankingVerificationReset, true);
+  assert.equal(changed.bankingConfig.isConfigured, false);
+  assert.equal(changed.bankingConfig.accountNumber, '9876543210');
+  assert.equal(changed.bankingConfig.lastChangedBy, actor);
+  assert.ok(changed.bankingConfig.lastChangedAtIso);
+  assert.equal(changed.bankingConfig.lastVerifiedAtIso, undefined);
+  assert.equal(changed.bankingConfig.lastVerifiedBy, undefined);
+  assert.equal(changed.outstandingBalanceOrderCount, 1);
+  assert.match(changed.bankingChangeWarning ?? '', /1 existing order/);
+  assert.equal(getCheckoutReadiness(changed.publicConfig, changed.bankingConfig).ready, false);
+
+  // The existing order keeps the bank details originally shown to the customer.
+  const historical = await orders.getOrder(created.order.id);
+  assert.equal(historical?.bankingSnapshot?.accountNumber, '1234567890');
+
+  // Explicit owner verification in a separate save restores readiness.
+  const verified = await catalogue.saveSettings({ bankingConfig: { isConfigured: true } }, actor);
+  assert.equal(verified.bankingChanged, false);
+  assert.equal(verified.bankingVerificationReset, false);
+  assert.equal(verified.bankingConfig.isConfigured, true);
+  assert.equal(verified.bankingConfig.lastVerifiedBy, actor);
+  assert.ok(verified.bankingConfig.lastVerifiedAtIso);
+  assert.equal(getCheckoutReadiness(verified.publicConfig, verified.bankingConfig).ready, true);
+});
+
+test('legal migration upgrades only untouched placeholders, adds PAIA and preserves owner edits', async () => {
+  const { catalogue, store } = await fixture();
+  await store.set('legalPages/terms', {
+    id: 'terms',
+    title: 'Old Terms',
+    subtitle: 'Legacy',
+    content: 'Old placeholder terms',
+    lastReviewed: 'Update before launch',
+  });
+  await store.set('legalPages/privacy', {
+    id: 'privacy',
+    title: 'Our Privacy Policy',
+    subtitle: 'Owner edited',
+    content: 'Owner custom privacy content that must not be overwritten.',
+    lastReviewed: 'Owner reviewed 2026-12-01',
+  });
+  await store.delete('legalPages/paia');
+
+  const migrated = await catalogue.ensureLegalPagesCurrent();
+  const terms = migrated.find((page) => page.id === 'terms');
+  const privacy = migrated.find((page) => page.id === 'privacy');
+  const paia = migrated.find((page) => page.id === 'paia');
+  assert.ok(terms && privacy && paia);
+  assert.match(terms.lastReviewed, /Template v2/);
+  assert.notEqual(terms.content, 'Old placeholder terms');
+  assert.ok(terms.version && terms.contentHash && terms.updatedAtIso);
+  assert.equal(privacy.content, 'Owner custom privacy content that must not be overwritten.');
+  assert.equal(privacy.title, 'Our Privacy Policy');
+  assert.equal(privacy.lastReviewed, 'Owner reviewed 2026-12-01');
+  assert.ok(privacy.version && privacy.contentHash);
+  assert.ok(paia.content.length > 0 && paia.version);
+
+  // A second migration is idempotent: versions stay stable and owner edits survive.
+  const again = await catalogue.ensureLegalPagesCurrent();
+  assert.equal(again.find((page) => page.id === 'terms')?.version, terms.version);
+  assert.equal(again.find((page) => page.id === 'privacy')?.content, privacy.content);
+
+  const allText = (await catalogue.adminState()).legalPages
+    .map((page) => `${page.title}\n${page.content}`)
+    .join('\n');
+  for (const pattern of [
+    /section 43/i,
+    /section 44/i,
+    /sections 55[–-]56/i,
+    /POPIA/i,
+    /section 69/i,
+    /PAIA/i,
+    /five \(5\) years/i,
+    /section 72/i,
+    /identif(?:y|ies) XL Media as the sender/i,
+    /unsubscribe link/i,
+  ]) {
+    assert.match(allText, pattern);
+  }
+});
+
+test('newsletter subscription records consent, unsubscribe withdraws it and suppression blocks re-add', async () => {
+  const { catalogue, store } = await fixture();
+  const email = 'newsletter-reader@example.co.za';
+  await catalogue.subscribeNewsletter(email, 'homepage_newsletter_form');
+
+  const subscriber = (await catalogue.adminState()).newsletterSubscribers.find(
+    (entry) => entry.email === email,
+  );
+  assert.ok(subscriber);
+  assert.equal(subscriber.consent, true);
+  assert.equal(subscriber.consentStatus, 'subscribed');
+  assert.equal(subscriber.consentSource, 'homepage_newsletter_form');
+  assert.ok(subscriber.consentAtIso);
+  assert.ok(subscriber.unsubscribeToken);
+  const stored = await store.get(`newsletterSubscribers/${subscriber.id}`);
+  assert.equal(stored?.consentStatus, 'subscribed');
+  assert.ok(stored?.consentAtIso);
+  assert.ok(stored?.unsubscribeToken);
+
+  // Repeating the subscription does not create duplicates or lose metadata.
+  await catalogue.subscribeNewsletter(email);
+  assert.equal(
+    (await catalogue.adminState()).newsletterSubscribers.filter((entry) => entry.email === email).length,
+    1,
+  );
+
+  // Unsubscribe by token withdraws consent and writes a suppression record.
+  await catalogue.unsubscribeNewsletter({ token: String(subscriber.unsubscribeToken) });
+  const afterUnsubscribe = await store.get(`newsletterSubscribers/${subscriber.id}`);
+  assert.equal(afterUnsubscribe?.consent, false);
+  assert.equal(afterUnsubscribe?.consentStatus, 'unsubscribed');
+  assert.ok(afterUnsubscribe?.unsubscribedAtIso);
+  assert.ok(afterUnsubscribe?.consentWithdrawnAtIso);
+  const suppression = await store.get(`newsletterSuppressions/${subscriber.id}`);
+  assert.ok(suppression);
+  assert.equal(suppression?.source, 'unsubscribe_token');
+  assert.equal(suppression?.email, email);
+
+  await assert.rejects(
+    () => catalogue.subscribeNewsletter(email),
+    (error: unknown) => error instanceof StoreError && error.status === 409,
+  );
+
+  // Unsubscribe by email path also works for another subscriber.
+  const secondEmail = 'newsletter-second@example.co.za';
+  await catalogue.subscribeNewsletter(secondEmail, 'footer_newsletter_form');
+  await catalogue.unsubscribeNewsletter({ email: secondEmail });
+  const second = (await catalogue.adminState()).newsletterSubscribers.find(
+    (entry) => entry.email === secondEmail,
+  );
+  assert.ok(second);
+  assert.equal(second.consent, false);
+  const secondSuppression = await store.get(`newsletterSuppressions/${second.id}`);
+  assert.equal(secondSuppression?.source, 'unsubscribe_email');
+  await assert.rejects(
+    () => catalogue.subscribeNewsletter(secondEmail),
+    (error: unknown) => error instanceof StoreError && error.status === 409,
+  );
+
+  // Unknown emails/tokens do not reveal whether a subscriber exists.
+  assert.deepEqual(await catalogue.unsubscribeNewsletter({ email: 'unknown@example.co.za' }), {
+    ok: true,
+  });
+  assert.deepEqual(await catalogue.unsubscribeNewsletter({ token: 'unknown-token' }), {
+    ok: true,
+  });
 });

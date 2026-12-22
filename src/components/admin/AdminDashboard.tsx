@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   FileText,
   FolderTree,
@@ -10,6 +11,7 @@ import {
   MessageSquare,
   Package,
   Plug,
+  Send,
   Settings,
   ShoppingCart,
   Truck,
@@ -34,11 +36,17 @@ import {
   formatZar,
   isProductVisibleOnStorefront,
 } from '../../utils/commerce';
+import { getCheckoutReadiness, readinessAdminMessage } from '../../utils/readiness';
 import { auth } from '../../services/firebase';
 import { AdminAuthGate } from './AdminAuthGate';
 import { AdminOrdersTab } from './AdminOrdersTab';
 import { AdminCatalogTab } from './AdminCatalogTab';
 import { AdminSettingsTab } from './AdminSettingsTab';
+import { AdminBackupTab } from './AdminBackupTab';
+import {
+  AdminNewsletterTab,
+  type NewsletterSubscriberSummary,
+} from './AdminNewsletterTab';
 
 type AdminTab =
   | 'overview'
@@ -48,9 +56,11 @@ type AdminTab =
   | 'departments'
   | 'suppliers'
   | 'templates'
+  | 'newsletter'
   | 'legal'
   | 'integrations'
-  | 'settings';
+  | 'settings'
+  | 'backup';
 
 interface AdminDashboardProps {
   firebaseUser: User | null;
@@ -74,6 +84,7 @@ interface AdminStatePayload {
   emailTemplates: EmailTemplate[];
   quoteRequests: QuoteRequest[];
   newsletterCount: number;
+  newsletterSubscribers: NewsletterSubscriberSummary[];
   envStatus: {
     emailConfigured: boolean;
     whatsappConfigured: boolean;
@@ -128,6 +139,10 @@ export function AdminDashboard({
   }, [fetchAdminState]);
 
   const metrics = useMemo(() => computeOrderMetrics(data?.orders ?? []), [data?.orders]);
+  const readiness = useMemo(
+    () => getCheckoutReadiness(data?.publicConfig, data?.bankingConfig),
+    [data?.publicConfig, data?.bankingConfig],
+  );
 
   if (!adminToken) {
     return (
@@ -159,9 +174,16 @@ export function AdminDashboard({
     { id: 'departments', label: 'Departments', icon: FolderTree },
     { id: 'suppliers', label: 'Suppliers', icon: Truck },
     { id: 'templates', label: 'Templates', icon: Mail },
+    {
+      id: 'newsletter',
+      label: 'Newsletter',
+      icon: Send,
+      count: data?.newsletterCount,
+    },
     { id: 'legal', label: 'Legal Pages', icon: FileText },
     { id: 'integrations', label: 'Integrations', icon: Plug },
     { id: 'settings', label: 'Store Settings', icon: Settings },
+    { id: 'backup', label: 'Backup & Restore', icon: Archive },
   ];
 
   const authHeaders = {
@@ -320,28 +342,30 @@ export function AdminDashboard({
             </div>
           )}
 
+          {data && !readiness.ready && (
+            <div className="mb-6 bg-[#F7F3EA] border border-[#C6AB74] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[13px]">
+              <div className="leading-relaxed">
+                <strong className="text-[#17233C]">Checkout temporarily unavailable:</strong>{' '}
+                {readinessAdminMessage(readiness)}
+              </div>
+              {tab !== 'settings' && (
+                <button
+                  type="button"
+                  onClick={() => setTab('settings')}
+                  className="px-4 py-2 bg-[#17233C] text-white text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
+                >
+                  Open Store Settings
+                </button>
+              )}
+            </div>
+          )}
+
           {loading && !data ? (
             <p className="text-[14px] text-slate-500">Loading administrator workspace…</p>
           ) : data ? (
             <>
               {tab === 'overview' && (
                 <div className="space-y-8">
-                  {!data.bankingConfig.isConfigured && (
-                    <div className="bg-[#F7F3EA] border border-[#C6AB74] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-[13px]">
-                      <div>
-                        <strong className="text-[#17233C]">Launch Checklist:</strong> EFT banking
-                        instructions and legal seller details are still using pre-launch
-                        placeholders.
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setTab('settings')}
-                        className="px-4 py-2 bg-[#17233C] text-white text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        Configure Now
-                      </button>
-                    </div>
-                  )}
 
                   {/* Financial KPIs (Real figures only — zero invented stats) */}
                   <section className="space-y-3">
@@ -596,7 +620,7 @@ export function AdminDashboard({
                   adminToken={adminToken}
                   envStatus={data.envStatus}
                   onSaveSettings={async (pub, bank, integ) => {
-                    await adminRequest('/api/admin/settings', {
+                    const res = await adminRequest('/api/admin/settings', {
                       method: 'PUT',
                       headers: authHeaders,
                       body: JSON.stringify({
@@ -605,8 +629,18 @@ export function AdminDashboard({
                         integrationsConfig: integ,
                       }),
                     });
+                    const saved = (await res.json()) as {
+                      publicConfig?: PublicStoreConfig;
+                      bankingConfig?: BankingConfig;
+                      integrationsConfig?: IntegrationsConfig;
+                      bankingChanged?: boolean;
+                      bankingVerificationReset?: boolean;
+                      outstandingBalanceOrderCount?: number;
+                      bankingChangeWarning?: string;
+                    };
                     await fetchAdminState();
                     await onRefreshPublicStore();
+                    return saved;
                   }}
                   onSaveLegal={async (page) => {
                     await adminRequest(`/api/admin/legal/${encodeURIComponent(page.id)}`, {
@@ -635,6 +669,18 @@ export function AdminDashboard({
                     await fetchAdminState();
                     await onRefreshPublicStore();
                     return body.updatedCount ?? 0;
+                  }}
+                />
+              )}
+              {tab === 'newsletter' && (
+                <AdminNewsletterTab subscribers={data.newsletterSubscribers ?? []} />
+              )}
+              {tab === 'backup' && (
+                <AdminBackupTab
+                  adminToken={adminToken}
+                  onRestored={async () => {
+                    await fetchAdminState();
+                    await onRefreshPublicStore();
                   }}
                 />
               )}

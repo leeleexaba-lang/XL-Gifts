@@ -2,32 +2,31 @@ import { ChangeEvent, FormEvent, useRef, useState } from 'react';
 import { Check, Copy, Download, Printer, Upload } from 'lucide-react';
 import {
   AppRoute,
-  BankingConfig,
-  OrderProof,
-  OrderRecord,
+  CustomerOrder,
   OrderStatus,
   Product,
+  PublicOrderProof,
   PublicStoreConfig,
 } from '../types/domain';
 import { formatPersonalisationFieldLabel, formatZar } from '../utils/commerce';
+import { copyText as copyTextToClipboard } from '../utils/browserCompat';
 
 interface OrderConfirmationPageProps {
-  order: OrderRecord;
+  order: CustomerOrder;
   products: Product[];
-  banking: BankingConfig;
   config: PublicStoreConfig;
-  onStatusUpdated: (status: OrderStatus, proof?: OrderProof) => void;
+  onStatusUpdated: (status: OrderStatus, proof?: PublicOrderProof) => void;
   onNavigate: (route: AppRoute) => void;
 }
 
 export function OrderConfirmationPage({
   order,
   products,
-  banking,
   config,
   onStatusUpdated,
   onNavigate,
 }: OrderConfirmationPageProps) {
+  const banking = order.bankingSnapshot;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -36,14 +35,9 @@ export function OrderConfirmationPage({
   const [uploadMsg, setUploadMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   const copyText = async (label: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(label);
-      setTimeout(() => setCopiedField(null), 2000);
-    } catch {
-      setCopiedField(label);
-      setTimeout(() => setCopiedField(null), 2000);
-    }
+    await copyTextToClipboard(value);
+    setCopiedField(label);
+    setTimeout(() => setCopiedField(null), 2000);
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -89,7 +83,7 @@ export function OrderConfirmationPage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderNumber: order.orderNumber,
-          lookupHash: order.lookupHash,
+          verifier: order.customerEmail,
           kind: 'deposit',
           fileName: file.name,
           dataBase64,
@@ -100,7 +94,7 @@ export function OrderConfirmationPage({
       const data = (await res.json()) as {
         error?: string;
         orderStatus?: OrderStatus;
-        proof?: OrderProof;
+        proof?: PublicOrderProof;
       };
       if (!res.ok) {
         throw new Error(data.error || 'Proof upload failed.');
@@ -178,6 +172,15 @@ export function OrderConfirmationPage({
       ``,
       `IMPORTANT: Uploading proof of payment does not automatically confirm receipt of funds.`,
       `Production begins only after the store owner verifies cleared funds in the bank account.`,
+      ...(order.acceptedPolicies?.length
+        ? [
+            ``,
+            `POLICY VERSIONS ACCEPTED AT CHECKOUT`,
+            ...order.acceptedPolicies.map(
+              (p) => `- ${p.title}: ${p.version} (${p.acceptedAtIso})`,
+            ),
+          ]
+        : []),
     ]
       .filter((l) => l !== '')
       .join('\n');
@@ -537,6 +540,21 @@ export function OrderConfirmationPage({
             </span>
           </div>
         </div>
+
+        {order.acceptedPolicies && order.acceptedPolicies.length > 0 && (
+          <div className="pt-4 border-t border-[#ECEEF1] text-[12px] text-slate-600 space-y-1">
+            <p className="font-medium text-[#17233C]">Policies accepted when this order was placed</p>
+            {order.acceptedPolicies.map((policy) => (
+              <p key={policy.pageId}>
+                {policy.title}: <span className="font-mono">{policy.version}</span> ·{' '}
+                {new Date(policy.acceptedAtIso).toLocaleString('en-ZA')}
+              </p>
+            ))}
+            <p className="text-[11px] text-slate-500">
+              Later policy edits do not change the versions recorded against this historical order.
+            </p>
+          </div>
+        )}
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-4 no-print">

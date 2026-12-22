@@ -7,23 +7,22 @@ import { useCallback, useEffect, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   AppRoute,
-  BankingConfig,
   CartItem,
+  CustomerOrder,
   Department,
   LegalPage,
-  OrderProof,
-  OrderRecord,
   OrderStatus,
   Product,
+  PublicOrderProof,
   PublicStoreConfig,
 } from './types/domain';
 import {
-  DEFAULT_BANKING_CONFIG,
   DEFAULT_DEPARTMENTS,
   DEFAULT_LEGAL_PAGES,
   DEFAULT_PRODUCTS,
   DEFAULT_PUBLIC_CONFIG,
 } from './data/seedData';
+import { CHECKOUT_UNAVAILABLE_MESSAGE } from './utils/readiness';
 import {
   isProductVisibleOnStorefront,
   isSafeUrl,
@@ -41,6 +40,7 @@ import { CheckoutPage } from './components/CheckoutPage';
 import { OrderConfirmationPage } from './components/OrderConfirmationPage';
 import { TrackOrderPage } from './components/TrackOrderPage';
 import { LegalPageView } from './components/LegalPageView';
+import { UnsubscribePage } from './components/UnsubscribePage';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 
 const CART_STORAGE_KEY = 'xl_media_basket_v1';
@@ -73,6 +73,9 @@ function parseHashRoute(): AppRoute {
   if (segments[0] === 'policy' && segments[1]) {
     return { page: 'legal', pageId: decodeURIComponent(segments[1]) };
   }
+  if (segments[0] === 'unsubscribe') {
+    return { page: 'unsubscribe', token: params.get('token') || undefined };
+  }
   if (segments[0] === 'admin') {
     return { page: 'admin', tab: segments[1] };
   }
@@ -101,6 +104,10 @@ function routeToHash(route: AppRoute): string {
       return route.orderNumber ? `#/track?order=${encodeURIComponent(route.orderNumber)}` : '#/track';
     case 'legal':
       return `#/policy/${encodeURIComponent(route.pageId)}`;
+    case 'unsubscribe':
+      return route.token
+        ? `#/unsubscribe?token=${encodeURIComponent(route.token)}`
+        : '#/unsubscribe';
     case 'admin':
       return route.tab ? `#/admin/${encodeURIComponent(route.tab)}` : '#/admin';
   }
@@ -111,8 +118,11 @@ export default function App() {
   const [departments, setDepartments] = useState<Department[]>(DEFAULT_DEPARTMENTS);
   const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
   const [publicConfig, setPublicConfig] = useState<PublicStoreConfig>(DEFAULT_PUBLIC_CONFIG);
-  const [bankingConfig, setBankingConfig] = useState<BankingConfig>(DEFAULT_BANKING_CONFIG);
   const [legalPages, setLegalPages] = useState<LegalPage[]>(DEFAULT_LEGAL_PAGES);
+  const [checkoutReadiness, setCheckoutReadiness] = useState<{
+    ready: boolean;
+    message: string;
+  }>({ ready: false, message: CHECKOUT_UNAVAILABLE_MESSAGE });
 
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -130,8 +140,7 @@ export default function App() {
 
   // Recent order confirmation kept strictly in React memory for the current session
   const [recentOrder, setRecentOrder] = useState<{
-    order: OrderRecord;
-    banking: BankingConfig;
+    order: CustomerOrder;
   } | null>(null);
 
   // Auth states (Admin Bearer token kept strictly in React memory — NEVER localStorage!)
@@ -144,8 +153,8 @@ export default function App() {
     setDepartments(data.departments);
     setProducts(data.products);
     setPublicConfig(data.publicConfig);
-    setBankingConfig(data.bankingConfig);
     setLegalPages(data.legalPages);
+    setCheckoutReadiness(data.checkoutReadiness);
   }, []);
 
   useEffect(() => {
@@ -290,13 +299,13 @@ export default function App() {
     setCart((prev) => prev.filter((c) => c.cartItemId !== cartItemId));
   };
 
-  const handleOrderCreated = (order: OrderRecord, banking: BankingConfig) => {
-    setRecentOrder({ order, banking });
+  const handleOrderCreated = (order: CustomerOrder) => {
+    setRecentOrder({ order });
     setCart([]);
     navigate({ page: 'order-confirmation', orderNumber: order.orderNumber });
   };
 
-  const handleProofStatusUpdate = (status: OrderStatus, proof?: OrderProof) => {
+  const handleProofStatusUpdate = (status: OrderStatus, proof?: PublicOrderProof) => {
     setRecentOrder((prev) =>
       prev
         ? {
@@ -410,6 +419,9 @@ export default function App() {
               items={cart}
               products={products}
               config={publicConfig}
+              checkoutReadiness={checkoutReadiness}
+              onUpdateQuantity={handleUpdateQty}
+              onRemoveItem={handleRemoveItem}
               onOrderCreated={handleOrderCreated}
               onNavigate={navigate}
             />
@@ -420,7 +432,6 @@ export default function App() {
               <OrderConfirmationPage
                 order={recentOrder.order}
                 products={products}
-                banking={recentOrder.banking}
                 config={publicConfig}
                 onStatusUpdated={handleProofStatusUpdate}
                 onNavigate={navigate}
@@ -430,7 +441,6 @@ export default function App() {
                 initialOrderNumber={route.orderNumber}
                 products={products}
                 config={publicConfig}
-                defaultBanking={bankingConfig}
               />
             ))}
 
@@ -439,8 +449,11 @@ export default function App() {
               initialOrderNumber={route.orderNumber}
               products={products}
               config={publicConfig}
-              defaultBanking={bankingConfig}
             />
+          )}
+
+          {route.page === 'unsubscribe' && (
+            <UnsubscribePage token={route.token} onNavigate={navigate} />
           )}
 
           {route.page === 'legal' && (

@@ -19,6 +19,11 @@ export function LegalPageView({
     return null;
   }
 
+  const show = (value: string | undefined) => {
+    const text = String(value ?? '').trim();
+    return text || 'Not configured';
+  };
+
   return (
     <main className="max-w-[1160px] mx-auto px-4 sm:px-8 py-12 sm:py-16">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
@@ -63,44 +68,117 @@ export function LegalPageView({
             {current.content}
           </div>
 
-          {/* Live synced Seller Disclosure Box */}
-          <section className="mt-10 bg-[#F6F7F8] border border-[#E5E7EB] p-6 space-y-3 text-[13px]">
-            <h2 className="font-display text-[15px] font-semibold text-[#17233C]">
-              Current Seller &amp; Contact Disclosure
-            </h2>
+          {/* Live synced Seller Disclosure Box (ECTA s43) */}
+          <section className="mt-10 bg-[#F6F7F8] border border-[#E5E7EB] p-6 space-y-4 text-[13px]">
+            <div>
+              <h2 className="font-display text-[15px] font-semibold text-[#17233C]">
+                Seller, Contact &amp; Disclosure Information (ECTA s43)
+              </h2>
+              <p className="text-[12px] text-slate-500 mt-1">
+                This live information is controlled by the store owner in Admin → Settings and
+                forms part of the website disclosure.
+              </p>
+            </div>
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <dt className="text-[11px] text-slate-500">Trading Name</dt>
-                <dd className="font-medium text-[#17233C]">{config.storeName}</dd>
+                <dd className="font-medium text-[#17233C]">{show(config.storeName)}</dd>
               </div>
               <div>
                 <dt className="text-[11px] text-slate-500">Legal Structure</dt>
-                <dd className="font-medium text-[#17233C]">{config.legalEntityType}</dd>
+                <dd className="font-medium text-[#17233C]">{show(config.legalEntityType)}</dd>
               </div>
               <div>
                 <dt className="text-[11px] text-slate-500">Legal Seller / Proprietor</dt>
-                <dd className="text-slate-700">{config.legalSellerName}</dd>
+                <dd className="text-slate-700">{show(config.legalSellerName)}</dd>
               </div>
               <div>
                 <dt className="text-[11px] text-slate-500">Registration Status</dt>
-                <dd className="text-slate-700">{config.registrationNumber}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] text-slate-500">Email</dt>
-                <dd className="text-slate-700 break-all">{config.contactEmail}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] text-slate-500">WhatsApp / Phone</dt>
-                <dd className="text-slate-700">{config.whatsappNumber}</dd>
+                <dd className="text-slate-700">{show(config.registrationNumber)}</dd>
               </div>
               <div className="sm:col-span-2">
+                <dt className="text-[11px] text-slate-500">Physical Business Address</dt>
+                <dd className="text-slate-700">{show(config.physicalAddress)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Address for Legal Service</dt>
+                <dd className="text-slate-700">{show(config.legalServiceAddress)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Collection Address</dt>
+                <dd className="text-slate-700">
+                  {config.collectionEnabled ? show(config.collectionAddress) : 'Collection not offered'}
+                </dd>
+              </div>
+              {config.courierReturnsAddress && (
+                <div className="sm:col-span-2">
+                  <dt className="text-[11px] text-slate-500">Courier / Returns Address (optional)</dt>
+                  <dd className="text-slate-700">{config.courierReturnsAddress}</dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-[11px] text-slate-500">Support Email</dt>
+                <dd className="text-slate-700 break-all">{show(config.contactEmail)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Business Telephone</dt>
+                <dd className="text-slate-700">{show(config.businessPhone)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">WhatsApp / Contact Number</dt>
+                <dd className="text-slate-700">{show(config.whatsappNumber)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Website</dt>
+                <dd className="text-slate-700 break-all">{show(config.websiteUrl)}</dd>
+              </div>
+              <div>
                 <dt className="text-[11px] text-slate-500">Operating Region</dt>
-                <dd className="text-slate-700">{config.operatingArea}</dd>
+                <dd className="text-slate-700">{show(config.operatingArea)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">VAT / Tax Status</dt>
+                <dd className="text-slate-700">
+                  {config.vatRegistered
+                    ? `VAT registered (${config.vatRate}%${config.vatNumber ? ` · ${config.vatNumber}` : ''})`
+                    : config.vatNumber || 'Not VAT registered (unless updated by the owner)'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Support Hours</dt>
+                <dd className="text-slate-700">{show(config.supportHours)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Support Response Time</dt>
+                <dd className="text-slate-700">{show(config.supportResponseTime)}</dd>
               </div>
             </dl>
-            <p className="text-[12px] text-slate-500 pt-2 border-t border-[#E5E7EB]">
-              {config.legalDisclosure}
+            <p className="text-[12px] text-slate-600 pt-2 border-t border-[#E5E7EB] leading-relaxed">
+              {show(config.legalDisclosure)}
             </p>
+            <div className="pt-3 border-t border-[#E5E7EB] flex flex-wrap gap-x-5 gap-y-2 text-[12px]">
+              <a
+                href="/api/legal/paia-manual"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#17233C] underline"
+              >
+                View PAIA manual (private body)
+              </a>
+              <a
+                href="/api/legal/paia-manual?download=1"
+                className="text-[#17233C] underline"
+              >
+                Download PAIA manual
+              </a>
+              <button
+                type="button"
+                onClick={() => onNavigate({ page: 'unsubscribe' })}
+                className="text-slate-600 underline cursor-pointer"
+              >
+                Unsubscribe from marketing updates
+              </button>
+            </div>
           </section>
         </article>
       </div>

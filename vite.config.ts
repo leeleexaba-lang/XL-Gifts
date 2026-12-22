@@ -1,14 +1,34 @@
 import tailwindcss from '@tailwindcss/vite';
+import legacy from '@vitejs/plugin-legacy';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {cssCompatibilityPlugin} from './build/cssCompat.ts';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      // Older Android WebViews (e.g. Huawei P9 Lite / EMUI 5) need a
+      // SystemJS legacy bundle and build-time CSS fallbacks.
+      legacy({
+        targets: [
+          'Android >= 5',
+          'Chrome >= 49',
+          'ChromeAndroid >= 49',
+          'Safari >= 10',
+          'iOS >= 10',
+          'Firefox >= 52',
+          'Edge >= 15',
+        ],
+        modernTargets: ['chrome >= 90', 'safari >= 14', 'firefox >= 90', 'edge >= 90'],
+        additionalLegacyPolyfills: ['core-js/proposals/global-this'],
+        polyfills: true,
+        renderLegacyChunks: true,
+      }),
+      cssCompatibilityPlugin(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -28,6 +48,10 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      cssTarget: ['chrome49', 'safari10'],
+      minify: 'terser' as const,
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

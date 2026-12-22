@@ -35,6 +35,24 @@ export const DEFAULT_PUBLIC_CONFIG: PublicStoreConfig = {
   legalDisclosure:
     'XL Media currently operates as a trading name of an unincorporated sole proprietorship based in Gauteng, South Africa. Update this disclosure inside Admin → Settings if and when formal CIPC registration is completed.',
   registrationNumber: 'Not applicable — Sole Proprietorship (Update in Admin if registered)',
+  physicalAddress: '',
+  legalServiceAddress: '',
+  collectionAddress: '',
+  courierReturnsAddress: '',
+  businessPhone: '',
+  websiteUrl: '',
+  supportHours: '',
+  supportResponseTime: '',
+  deliveryTimeframe:
+    'In-stock Gauteng orders are typically dispatched 2–5 working days after payment verification. Personalised and made-to-order items typically require 7–14 working days after deposit verification, plus courier transit time. Product pages show item-specific lead times. These are good-faith estimates: if we cannot deliver on time we will notify you and offer a revised date, alternative or refund where required by law.',
+  returnsPolicySummary:
+    'Defective or incorrect items are covered by the Consumer Protection Act rights (including sections 55–56). Personalised items are subject to the limits explained in our Returns & Refunds Policy. Nothing in our policies removes rights you cannot lawfully waive.',
+  accreditationDetails: 'No industry accreditation or self-regulatory scheme membership is claimed unless stated here by the owner.',
+  popiaInformationOfficerName: '',
+  popiaInformationOfficerEmail: '',
+  popiaInformationOfficerPhone: '',
+  informationRegulatorContact:
+    'Information Regulator (South Africa) — see https://inforeg.org.za for current contact and complaint details.',
   deliveryPolicySummary:
     'Courier delivery across Johannesburg, Sandton, and Greater Gauteng. National South African delivery options available by arrangement.',
   standardDeliveryFee: 95,
@@ -854,134 +872,221 @@ export const DEFAULT_LEGAL_PAGES: LegalPage[] = [
   {
     id: 'terms',
     title: 'Terms & Conditions',
-    subtitle: 'General ordering, deposit, and sole-proprietor trading disclosures.',
-    lastReviewed: 'Update before launch',
-    content: `1. Trading Identity
-This online store trades under the brand name XL Media. At launch, XL Media operates as an unincorporated sole proprietorship based in Gauteng, South Africa (not a CIPC-registered company). The legal seller's full name and contact details are maintained in the Contact Information page and configurable via Admin → Settings.
+    subtitle: 'Ordering, seller disclosure, electronic transactions, deposits, delivery, and cancellation.',
+    lastReviewed: 'Template v2 — owner and legal review required',
+    content: `IMPORTANT: This is a practical South African template for an unincorporated sole proprietor trading as XL Media. It must be reviewed by the owner and a qualified South African legal practitioner before launch. Current seller details are shown live below from Admin → Settings.
 
-2. Ordering & Acceptance
-Placing an order through this website submits an order request with a unique reference (e.g. XL-000001). An order is only accepted and placed into production or supplier procurement once the required EFT deposit has reflected in our nominated bank account and been manually verified by the store administrator.
+1. WHO THE SELLER IS (ECTA SECTION 43 DISCLOSURE)
+This website is operated by the legal seller identified in the live Seller & Contact Disclosure panel below (trading as XL Media). XL Media is an unincorporated sole proprietorship owned by a natural person; it is not a company or close corporation unless the registration details below are updated by the owner. The disclosure panel lists the proprietor's full legal name, physical business address, address for legal service, business telephone, email address, website, registration status (if any), VAT status (if any), and any accreditation or self-regulatory scheme membership.
 
-3. Pricing & Currency
-All prices are displayed in South African Rand (ZAR). Unless explicitly configured otherwise in store settings, XL Media is not registered for VAT and no VAT is charged on invoices.
+2. ELECTRONIC TRANSACTIONS
+By submitting an order on this website you are conducting an electronic transaction under the Electronic Communications and Transactions Act 25 of 2002 (ECTA). You should review your basket, quantities, personalisation, delivery method, delivery fee, deposit and total before clicking Place Order. An order is only accepted once the required EFT deposit has cleared and been verified by the store owner (or payment is otherwise verified). Placing an order creates a unique reference such as XL-000001.
 
-4. EFT Deposits & Final Balances
-Made-to-order and personalised pre-order items require a deposit (default 50%) before production begins. Uploading a proof of payment notifies us to inspect the bank account, but does not constitute proof that funds have cleared. Remaining balances become payable once items are ready for collection or dispatch.
+3. PRICES, CURRENCY AND VAT
+All prices are in South African Rand (ZAR) and include any applicable charges shown at checkout. Unless the store settings state that XL Media is VAT registered and show a VAT number, XL Media is not VAT registered and no VAT is added. Delivery fees and any free-delivery threshold are displayed before you place your order.
 
-5. Lead Times
-Estimated production and delivery timeframes are published on each product page as good-faith guidance. Because personalised goods and imported/sourced blanks can experience supplier or courier delays, customers should allow reasonable buffer time before milestone event dates.
+4. EFT DEPOSITS AND FINAL BALANCES
+Personalised and made-to-order items require the deposit percentage displayed on the product page and at checkout (default 50%). Standard items may require full payment. The deposit forms part of the total purchase price and is not a separate fee or automatic penalty. Uploading a proof of payment notifies the store to inspect its bank account; it does not by itself confirm that funds have cleared. Remaining balances become payable as stated in the order confirmation and before handover/dispatch, unless the parties agree otherwise in writing. The banking details applicable to your order are the per-order snapshot shown on your order confirmation and tracking page; later store-wide changes do not alter your order snapshot.
 
-6. Governing Law
-These terms are governed by the laws of the Republic of South Africa, including the Electronic Communications and Transactions Act (ECTA) and the Consumer Protection Act (CPA) where applicable. Please have a qualified South African legal practitioner review these terms prior to full commercial launch.`,
+5. DELIVERY AND COLLECTION TIMING (ECTA SECTION 46)
+We deliver through courier partners and/or offer scheduled collection where enabled. Delivery options, addresses, fees and estimated timeframes are shown at checkout and in our Delivery & Collection Policy. Unless a specific delivery date has been agreed, we will deliver within a reasonable time after the contract is concluded (taking into account whether the item is made to order) and within the timeframe communicated for the item. If a delay occurs, we will notify you and offer a revised delivery date or other remedy required by law. Risk and ownership pass as provided by applicable law; please inspect your parcel on delivery.
+
+6. YOUR RIGHT TO CANCEL UNDER ECTA SECTION 44
+Where ECTA section 44 applies, you may cancel an electronic transaction without giving reasons within 7 days after the date on which you received the goods, or after the date on which the contract was concluded if services were supplied. To cancel, notify us in writing using the contact details below. We will refund amounts paid within 30 days of lawful cancellation, subject to the deductions permitted by ECTA section 44(5) for the direct cost of returning goods or any diminished value caused by handling beyond what is reasonable.
+Some transactions are excluded from the ECTA cooling-off right under section 44(4). These include goods made to the consumer's specifications or clearly personalised, audio/video recordings or computer software unsealed by the consumer, newspapers/periodicals, and certain services. Whether an item is excluded is assessed for that specific item; being personalised does not automatically remove your Consumer Protection Act rights, and we do not apply a blanket "no returns on personalised goods" rule. Nothing here limits mandatory rights under the Consumer Protection Act or any other law.
+
+7. YOUR RIGHTS TO SAFE, GOOD-QUALITY GOODS (CPA SECTIONS 55–56)
+The Consumer Protection Act 68 of 2008 applies where you deal with us as a consumer. Goods must be reasonably suitable for their purpose, of good quality, in good working order, free from defects, and comply with the order description. If goods fail these standards, you may within 6 months of delivery return them to us at our cost and choose, subject to the CPA, a repair, replacement, or refund. We do not require you to waive these rights. Nothing in these terms excludes or limits liability that cannot lawfully be excluded.
+
+8. RETURNS, CANCELLATIONS, DEPOSITS AND REFUNDS
+Our Returns & Refunds Policy explains the separate rules for standard items, personalised/made-to-order items, defective goods, cancellation before production, and refunds. Deposits are not automatically forfeited: if you cancel, we may deduct only reasonable, actually incurred and verifiable costs (for example non-refundable supplier or embroidery costs already committed after you placed the order), and any deposit balance is refunded. Approved refunds are paid via EFT to a bank account nominated by you, within a reasonable time and no later than any period required by law. Statutory rights are not reduced by these commercial terms.
+
+9. PERSONALISATION ERRORS
+You are responsible for checking spelling, names, dates, colours, sizes and placement before submitting your order. Please contact us immediately if you spot an error; we can correct it only if production or supplier procurement has not started. This does not limit your remedies if the item supplied is defective or does not match the order you placed.
+
+10. COMPLAINTS, GOVERNING LAW AND CONTACT
+These terms are governed by the laws of the Republic of South Africa. Please contact us first using the live contact details below so we can try to resolve any concern. You retain any right to approach the Consumer Goods and Services Ombud, the Consumer Commission, a court, or the Information Regulator (for privacy matters) where applicable. Have these terms reviewed by a qualified South African attorney before launch.`,
   },
   {
     id: 'privacy',
     title: 'Privacy Policy',
-    subtitle: 'How XL Media collects, uses, and protects your order information.',
-    lastReviewed: 'Update before launch',
-    content: `1. Data Minimisation
-XL Media collects only the personal information strictly necessary to process, personalise, verify EFT payments for, and deliver your order: your full name, email address, mobile phone number, delivery address (when delivery is selected), and the personalisation text you provide.
+    subtitle: 'How XL Media collects, uses, stores, shares and protects personal information.',
+    lastReviewed: 'Template v2 — owner and legal review required',
+    content: `1. SCOPE AND RESPONSIBLE PARTY
+This Privacy Policy explains how XL Media, an unincorporated sole proprietorship operated by the legal seller shown in the live disclosure panel below, processes personal information in accordance with the Protection of Personal Information Act 4 of 2013 (POPIA). The responsible party and Information Officer details are maintained in Admin → Settings and disclosed below. Please read this together with our POPIA Information Notice.
 
-2. No Payment Card Storage
-During our EFT payment phase, we do not collect or store credit or debit card numbers on this website. Proof-of-payment documents uploaded voluntarily are stored securely and accessed only by the store administrator for payment reconciliation.
+2. INFORMATION WE COLLECT
+When you browse, create an order, request a quote, or subscribe to updates we may collect: your name, email address, mobile/telephone number, delivery or collection details, order and personalisation content (including names, dates, messages and thread/colour choices), correspondence with us, proof-of-payment documents you upload, and technical information needed to operate and secure the website (such as IP address, device/browser type and request logs). We do not collect or store payment card numbers on this website. EFT payment happens through your own bank.
 
-3. Purpose of Use
-Your details are used strictly to:
-- Generate your order confirmation and unique payment reference;
-- Communicate production, balance, and delivery updates;
-- Arrange courier delivery or scheduled collection;
-- Comply with accounting and record-keeping obligations.
+3. WHY WE PROCESS INFORMATION AND LAWFUL BASIS
+We process information to: respond to enquiries and quotations; create, price, personalise, invoice and deliver orders; verify EFT payments and manage deposits/balances/refunds; communicate order updates; maintain accounting and tax records (including records that must be kept for tax purposes); prevent fraud, abuse and security incidents; and send occasional newsletter updates only where you have opted in separately. Depending on the context, processing is necessary to take steps at your request or perform our contract with you (POPIA section 11(1)(b)), required by law such as tax record-keeping (section 11(1)(c)), or based on your consent for optional marketing (section 11(1)(a) and section 69). You may withdraw marketing consent at any time without affecting your order. Our newsletter consent box is separate, unticked by default, and not required at checkout. We record the consent date, status and source, identify XL Media as the sender in marketing emails, and include an unsubscribe link in every marketing email; unsubscribing adds the address to a suppression list so it is not re-added automatically.
 
-4. Sharing with Third Parties
-We never sell or rent your personal information. Delivery details are shared solely with the courier partner fulfilling your parcel where required.
+4. OPERATORS AND THIRD PARTIES
+We do not sell or rent your personal information. We use service providers ("operators") to run the store: Google (Firebase Authentication, Firestore database, hosting/identity services and Google Fonts) and Render (cloud application hosting). Courier and delivery partners receive only the delivery information needed to deliver your parcel. Banks and payment providers process payments you initiate. Our website hosting and database providers may process information on infrastructure that is located inside or outside South Africa. Where personal information is transferred across borders, we require appropriate safeguards as contemplated by POPIA section 72 (for example contractual confidentiality and security obligations, standard contractual clauses, or another lawful basis), and we do not represent that any specific country or region applies unless the owner has confirmed it in writing. Operators are required to process information only on our instructions and with appropriate security safeguards.
 
-5. Retention & Deletion
-Order records are retained for accounting and customer-service continuity. You may request access to, correction of, or deletion of your personal details where not legally required to be retained by contacting the store administrator.`,
+5. RETENTION
+We keep personal information only for as long as necessary for the purposes above or as required by law. Order, invoice and payment records are generally retained for at least five (5) years for South African tax and accounting purposes (Tax Administration Act / SARS record-keeping requirements) and for the defence of legal claims. Proof-of-payment files are retained with the related order for the same period unless deleted earlier where lawful. Newsletter details are kept until you unsubscribe; after unsubscribe we keep a suppression record so we do not contact you again. Quote requests are kept only as long as needed to handle your enquiry. When information is no longer needed we delete it or de-identify it securely, subject to mandatory retention laws.
+
+6. SECURITY SAFEGUARDS
+We use reasonable technical and organisational measures to protect personal information, including access controls, authenticated administrator access, encryption in transit, restricted database rules, separation of public and private data, and limiting proof-document access to authorised administrators. No system is perfectly secure; if a security compromise occurs we follow the POPIA section 22 procedure described in our POPIA Information Notice.
+
+7. YOUR RIGHTS
+Under POPIA you may request access to the personal information we hold about you, request correction or deletion, object to processing, withdraw consent (including marketing consent), and complain to the Information Regulator. We may need to verify your identity before responding. Some records must be retained by law even after a deletion request; we will explain what was retained and why. Use the contact and Information Officer details in the live disclosure panel below.
+
+8. CHILDREN
+Our store is not intended for children to transact without the assistance of a parent or guardian. If you are under 18, please use this store only with the involvement of a parent or guardian.
+
+9. CHANGES
+We may update this policy to reflect changes in the law or our operations. The current version is published on this page with its review label. Historical orders keep the policy version accepted at the time of purchase.`,
   },
   {
     id: 'popia',
     title: 'POPIA Information Notice',
-    subtitle: 'Protection of Personal Information Act (Act 4 of 2013) compliance notice.',
-    lastReviewed: 'Update before launch',
-    content: `1. Responsible Party
-XL Media (Sole Proprietorship — proprietor legal name configured in Store Settings) acts as the Responsible Party under the Protection of Personal Information Act, 2013 (POPIA).
+    subtitle: 'Purpose, lawful basis, operators, cross-border processing, retention, rights and section 22 procedure.',
+    lastReviewed: 'Template v2 — owner and legal review required',
+    content: `1. RESPONSIBLE PARTY AND INFORMATION OFFICER
+The responsible party is the legal seller of XL Media identified in the live disclosure panel below. The Information Officer contact details are maintained in Admin → Settings and shown below. Where no separate Information Officer has been appointed, the proprietor acts as Information Officer. Our Information Officer is registered with the Information Regulator where required; the owner must confirm registration details before launch.
 
-2. Lawful Basis for Processing
-Personal information is processed only with your consent and as necessary to conclude and perform the purchase contract you initiate at checkout (Section 11(1)(a)–(b) of POPIA).
+2. WHAT WE PROCESS AND WHY
+- Order and fulfilment information (identity, contact details, delivery address, order items, personalisation text and options): processed to conclude and perform your purchase contract, to personalise and deliver goods, and to handle payment verification, returns and support. Lawful basis: POPIA section 11(1)(b) (contract) and section 11(1)(c) where record-keeping is required by law.
+- EFT payment proof documents: processed to reconcile your deposit or balance against our bank account. Lawful basis: contract and legitimate fraud-prevention/record-keeping interests. Payment cards are not collected on this website.
+- Accounting, tax and transaction records: retained and processed to comply with South African tax and company/consumer record-keeping laws (including SARS five-year record-keeping requirements). Lawful basis: section 11(1)(c) (legal obligation).
+- Quote requests and enquiries: processed to respond to your request and prepare a quotation. Lawful basis: steps at your request / contract.
+- Newsletter and seasonal updates: processed only if you give separate, explicit, opt-in consent (POPIA section 11(1)(a) and section 69). We do not bundle or pre-tick marketing consent, and no marketing consent is required to place an order. We record the date, status and source of consent. Every marketing email identifies XL Media as the sender and includes a clear unsubscribe link; you can also unsubscribe using the unsubscribe page or link. Unsubscribing withdraws consent and adds your address to a suppression list so it is not re-added automatically. Order, payment and delivery messages are transactional and are not marketing.
+- Security and diagnostics: limited technical data (such as IP address and request timing) is processed to protect the website, prevent abuse and troubleshoot failures. Lawful basis: legitimate interest / legal obligation to secure personal information.
 
-3. Security Safeguards
-We apply technical and organisational measures to protect customer information against unauthorised access, including:
-- Restricting full customer order records exclusively to authenticated store administrators;
-- Non-enumerable order tracking lookups requiring both your order number and matching email address or private tracking code;
-- Masking contact details on tracking views;
-- Never exposing banking credentials or secret API keys in client-side code.
+3. OPERATORS AND RECIPIENTS
+We use the following operators: Google (Firebase Authentication, Cloud Firestore and Google Fonts) and Render (application hosting). Courier partners receive delivery details needed to deliver your parcel. Banks receive payments you initiate. We require operators to safeguard personal information and process it only on our instructions. We do not sell personal information.
 
-4. Your Rights Under POPIA
-You have the right to request confirmation of what personal information we hold about you, request correction or deletion of inaccurate data, withdraw consent for newsletter communications at any time, and lodge a complaint with the Information Regulator (South Africa) if you believe your data has been mishandled.`,
+4. CROSS-BORDER PROCESSING
+Some operators (for example Google/Firebase and Render) may process or store information on servers outside South Africa. We do not invent or guarantee a specific server location. Where personal information is transferred outside South Africa, we will comply with POPIA section 72 by ensuring the recipient is subject to a law, binding corporate rules or binding agreement providing an adequate level of protection, or by using another section 72 basis such as contractual safeguards, consent or necessity for contract performance. The owner must confirm current operator data-location and contractual terms before launch.
+
+5. RETENTION
+Order and tax records are retained for at least five (5) years as required by South African tax law and thereafter only as needed for legal claims. Proof-of-payment documents are retained with the order for the same period. Newsletter information is retained while you remain subscribed; after unsubscribe we retain only a suppression record (email hash/address and date) to honour your opt-out. Enquiry/quote records are deleted or de-identified when no longer needed, unless a contract or legal obligation requires retention. Backups containing personal information are access-controlled and retained only for a limited recovery period.
+
+6. YOUR RIGHTS (POPIA SECTIONS 23–24 AND RELATED RIGHTS)
+You have the right to be notified when information is collected, to request access to the personal information we hold, to request correction or deletion of inaccurate or excessive information, to object to processing based on legitimate interests, to withdraw consent for marketing at any time, not to be subjected to decisions based solely on automated processing that significantly affect you, and to lodge a complaint with the Information Regulator. Requests should be directed to the Information Officer using the contact details below. We may ask for proof of identity. A reasonable fee may be charged for access requests where permitted by law (see our PAIA Manual).
+
+7. SECURITY COMPROMISE PROCEDURE (POPIA SECTION 22)
+If there are reasonable grounds to believe that personal information has been accessed or acquired by an unauthorised person, we will: (a) contain and investigate the incident and preserve evidence; (b) notify the Information Regulator as soon as reasonably possible after discovery, in writing, describing the possible consequences, the measures we intend to take to address it, and the measures you can take to mitigate adverse effects; and (c) notify affected data subjects as soon as reasonably possible in writing (by email, SMS, website notice or other effective means), describing the possible consequences, our remedial measures and your recommended protective steps. Where an operator detects a compromise, it must notify us immediately so we can meet these obligations. We will keep records of the incident and remediation.
+
+8. INFORMATION REGULATOR
+Complaints may be submitted to the Information Regulator (South Africa). Live contact details are published by the Regulator: see the live disclosure panel below for the link/contact currently displayed by the store.`,
   },
   {
     id: 'delivery',
     title: 'Delivery & Collection Policy',
-    subtitle: 'Johannesburg, Sandton, Greater Gauteng delivery and collection arrangements.',
-    lastReviewed: 'Update before launch',
-    content: `1. Initial Service Area
-XL Media currently focuses on Johannesburg, Sandton, and Greater Gauteng, South Africa, with broader national courier delivery available by arrangement.
+    subtitle: 'Delivery timing, charges, addresses, collection and risk.',
+    lastReviewed: 'Template v2 — owner and legal review required',
+    content: `1. SERVICE AREA AND ADDRESSES
+XL Media is based in Gauteng, South Africa and delivers through courier partners across South Africa where arrangements are available. Our physical business address, legal service address, collection address (if collection is enabled) and optional courier/returns address are maintained in Admin → Settings and shown in the live disclosure panel below. Do not send returns to any address without first contacting us for return instructions.
 
-2. Delivery Charges
-Standard courier fees and free-delivery thresholds are calculated transparently at checkout before you submit your order. Current figures are maintained by the store administrator in Store Settings.
+2. DELIVERY TIMING (ECTA SECTION 46)
+Estimated lead times are shown on each product page and again at checkout and in your order confirmation. In-stock standard items are typically dispatched within 2–5 working days after payment verification. Personalised/made-to-order items typically require 7–14 working days after deposit verification to prepare, plus courier transit time. Supplier or courier delays can occur. If we cannot deliver within the communicated timeframe or a reasonable time, we will notify you and offer a revised date or an appropriate alternative/refund required by law.
 
-3. Scheduled Collection
-Where enabled by the administrator, customers may choose local collection at checkout at no courier charge. Collection addresses and appointment slots are confirmed once your order is complete and the remaining balance has been verified.
+3. DELIVERY CHARGES
+The delivery fee (or free-delivery threshold) is calculated and displayed at checkout before you submit your order. The fee for your order is fixed on the order confirmation. If we agree to a special delivery arrangement, any extra charge will be confirmed with you before dispatch.
 
-4. Dispatch Requirements
-Orders with an outstanding balance are dispatched only after the final EFT payment has cleared and been verified by the administrator. Please ensure someone is available at the delivery address during business hours and provide clear gate or estate access instructions at checkout.`,
+4. SCHEDULED COLLECTION
+Where collection is enabled, you may select scheduled collection at checkout for eligible items at no courier charge. Collection is by appointment once your order is ready and any outstanding balance has cleared and been verified. Please bring your order number and collection confirmation. Collection address and instructions are shown on your confirmation/tracking page and below.
+
+5. DISPATCH, DELAYS AND RISK
+Orders are dispatched only after any required payment has been verified. Please ensure your delivery address, contact number and access instructions are correct. Risk passes as provided by the Consumer Protection Act and applicable law; please inspect goods on delivery and report damage or shortages promptly so we can assist. We are not responsible for delays caused by events beyond our reasonable control, but we will communicate promptly and honour your statutory rights.`,
   },
   {
     id: 'returns',
     title: 'Returns & Refunds Policy',
-    subtitle: 'Clear rules for standard purchases versus personalised made-to-order items.',
-    lastReviewed: 'Update before launch',
-    content: `1. Personalised & Made-to-Order Items
-In line with Section 16 and Section 20 of the South African Consumer Protection Act (CPA) regarding special-order goods made to a consumer's specifications, personalised items embroidered or customised with names, initials, dates, or messages cannot be returned or exchanged for change of mind once production has begun.
+    subtitle: 'Your ECTA cooling-off right, CPA defective-goods remedies, cancellations, deposits and refunds.',
+    lastReviewed: 'Template v2 — owner and legal review required',
+    content: `IMPORTANT: This policy is a template for owner and legal review. It does not take away any right you have under the Consumer Protection Act 68 of 2008 (CPA), the Electronic Communications and Transactions Act 25 of 2002 (ECTA), or any other law.
 
-2. Defective or Incorrect Items
-If an item arrives damaged, defective, or embroidered differently from the approved order details you submitted, please notify us within 7 days of receipt with photographs. We will repair, replace, or refund the affected item at no cost to you.
+1. DEFECTIVE OR INCORRECT GOODS (CPA SECTIONS 55–56)
+We stand behind the quality of our products. Goods must be reasonably suitable for their purpose, of good quality, in good working order and free from defects, and must match the order description, colour, size and personalisation you submitted. If an item is defective, damaged on arrival, or does not match your order, please contact us within a reasonable time (and within 6 months of delivery for CPA section 55–56 claims) with your order number, photographs and a description. At your choice, subject to the CPA, we will repair the item, replace it, or refund the price paid. We bear the reasonable cost of returning defective goods. This right applies to personalised items too where they are defective or do not match your approved order.
 
-3. Standard (Non-Personalised) Items
-Unpersonalised everyday items in unused, unwashed, original packaging may be requested for return within 7 days of delivery. Return courier costs for change-of-mind returns are for the customer's account.
+2. YOUR ECTA SECTION 44 COOLING-OFF RIGHT
+Where ECTA section 44 applies, you may cancel an electronic transaction without giving reasons within 7 days after receiving the goods (or concluding the contract for services). Notify us in writing (email is sufficient) with your order number. We will refund amounts paid within 30 days of lawful cancellation, subject to permitted deductions for the direct cost of returning goods or diminished value from unreasonable handling. Section 44(4) excludes certain goods and services, including goods made to your specifications or clearly personalised, and sealed audio/video/software once unsealed. We assess any exclusion for the specific item. Personalisation is not used as a blanket reason to refuse a lawful cancellation or any statutory remedy.
 
-4. Cancellations & Refunds
-Orders cancelled before supplier procurement or embroidery begins may be refunded (less any verified transaction costs where applicable). Approved refunds are processed via EFT to the customer's nominated bank account and tracked transparently inside the order audit log.`,
+3. STANDARD (NON-PERSONALISED) ITEMS — CHANGE OF MIND
+If you change your mind about an unused, unwashed standard item in its original packaging, contact us within a reasonable period (and within 7 days of delivery where ECTA cooling-off applies) to arrange a return. Return courier costs for change-of-mind returns are for your account unless the law says otherwise. Once the item is received and inspected, we will refund the purchase price (excluding original delivery cost where permitted by law) via EFT. We may decline a return where the item has been used, damaged or altered.
+
+4. PERSONALISED AND MADE-TO-ORDER ITEMS
+Personalised items are made or embroidered specifically for you. Before production begins, you may contact us to correct details or cancel. After production or supplier procurement begins, a change-of-mind cancellation may not be possible or may attract reasonable, actually incurred and verifiable costs (for example non-refundable supplier or embroidery costs already committed). We will explain any deduction before finalising. A deposit is not automatically forfeited: any balance not used to cover reasonable incurred costs is refunded. This does not affect your rights for defective/incorrect goods or any mandatory ECTA/CPA right.
+
+5. CANCELLATIONS AND REFUNDS
+To cancel or request a refund, email us using the contact details below with your order number and reason. We will confirm the cancellation and calculate any refund or lawful deduction in writing. Approved refunds are processed via EFT to a bank account nominated by you within a reasonable time and no later than any period required by law (for ECTA cooling-off cancellations, within 30 days). Refunds may take a few banking days to reflect. We do not refund amounts that are lawfully required to be retained or where a deduction is permitted, and we will tell you the reason.
+
+6. HOW TO CONTACT US
+Use the live support email, telephone and addresses shown in the disclosure panel below. Please include your XL order number in all correspondence. If we cannot resolve a complaint, you may approach the Consumer Goods and Services Ombud, the National Consumer Commission, a court, or the Information Regulator for privacy matters.`,
   },
   {
     id: 'personalised-conditions',
     title: 'Personalised Order Conditions',
-    subtitle: 'Important guidelines for embroidery spelling, thread tones, and deposit terms.',
-    lastReviewed: 'Update before launch',
-    content: `1. Spelling & Capitalisation Accuracy
-Personalisation text is produced exactly as submitted on your order confirmation. Please double-check spelling, capitalisation, punctuation, and dates carefully before completing checkout.
+    subtitle: 'Spelling, previews, changes after checkout and deposit terms.',
+    lastReviewed: 'Template v2 — owner and legal review required',
+    content: `1. CHECK YOUR DETAILS BEFORE PLACING YOUR ORDER
+Personalisation is produced exactly as submitted on your order confirmation. Please double-check every spelling, name, date, message, size, colour and placement before completing checkout. You will be asked to confirm that you have reviewed these details.
 
-2. Digital Previews vs Stitched Finish
-On-screen monogram previews illustrate layout and proportion. Slight variations in thread sheen, cotton weave texture, and screen colour calibration are a natural characteristic of embroidered textiles.
+2. PREVIEWS AND HANDMADE VARIATION
+On-screen monogram previews illustrate layout and proportion only. Slight variation in thread sheen, embroidery stitch direction, cotton weave texture, screen colour calibration and product dimensions is normal for personalised textiles and is not a defect. We will however ensure the item matches your selected product and order description.
 
-3. Changes After Checkout
-Need to adjust a spelling detail? Contact us immediately quoting your XL-XXXXXX order number. Changes can only be accommodated before your order moves into Supplier Processing or Embroidery.
+3. CHANGES AFTER CHECKOUT
+If you notice a mistake, contact us immediately quoting your XL order number. We will try to make changes before production or supplier procurement begins, but cannot guarantee changes after that point. Any additional cost will be confirmed with you first. Nothing in this section limits your CPA section 55–56 rights for defective or incorrectly supplied goods.
 
-4. Deposit Commitment
-A deposit (default 50%) funds blank procurement and custom personalisation. Deposits are verified manually against our bank statement before your production lead time begins.`,
+4. DEPOSIT TERMS
+Made-to-order and personalised items require the deposit shown on the product page and at checkout (default 50%). The deposit is part of the purchase price. Production or supplier procurement begins only after the deposit reflects in our bank account and is verified by the store owner. Remaining balances are due when notified and before dispatch/collection unless agreed otherwise. Deposits are not automatically forfeited; cancellation and refund rules are set out in our Returns & Refunds Policy and Terms & Conditions.
+
+5. EFT PAYMENT VERIFICATION
+Uploading proof of payment helps us identify your transfer, but payment is only confirmed once verified against our bank account. The banking details for your order are the snapshot shown on your order confirmation; do not pay into any other account without confirming with us using the contact details below.`,
   },
   {
     id: 'contact',
     title: 'Contact & Seller Information',
-    subtitle: 'Direct support, corporate enquiries, and legal trading disclosures.',
-    lastReviewed: 'Update before launch',
+    subtitle: 'Live ECTA seller disclosure, support contacts, addresses and information officer.',
+    lastReviewed: 'Template v2 — owner and legal review required',
     content: `Trading Identity: XL Media
-Legal Structure: Sole Proprietorship (Unincorporated — update in Admin → Settings when registered)
+Legal Structure: Unincorporated sole proprietorship operated by the legal seller shown in the live disclosure panel below.
 Operating Region: Johannesburg, Sandton & Greater Gauteng, South Africa
 
-Use the live contact details displayed below this policy (automatically synchronised from Store Settings). For order updates, please include your unique order reference (e.g. XL-000001) so we can assist you promptly.
+The live disclosure panel below is automatically synchronised from Admin → Settings and contains the proprietor's legal name, physical business address, legal service address, collection address (if enabled), optional courier/returns address, business telephone, contact email, website, registration status, VAT status and accreditation details. The Information Officer details for POPIA/PAIA are also shown there.
 
-For bulk corporate, wedding party, or hospitality enquiries (10+ units), please request a tailored quotation directly from the Corporate & Custom Orders department.`,
+For order support, include your unique order reference (e.g. XL-000001) so we can assist promptly. For bulk corporate, wedding party or hospitality enquiries (10+ units), use the Corporate & Custom Orders quotation request on the product page.
+
+If you need to send a legal notice or exercisable POPIA/PAIA request, use the legal service address and Information Officer email shown below.`,
+  },
+  {
+    id: 'paia',
+    title: 'PAIA Manual (Private Body)',
+    subtitle: 'Promotion of Access to Information Act 2 of 2000 — voluntary private-body manual template.',
+    lastReviewed: 'Template v2 — owner and legal review required',
+    content: `IMPORTANT: This is a template private-body manual under the Promotion of Access to Information Act 2 of 2000 (PAIA). The owner must complete the live details, confirm current Information Regulator requirements and have a qualified South African legal practitioner review it before launch. Live details are automatically shown in the disclosure panel below and in the downloadable manual.
+
+1. INTRODUCTION AND PURPOSE
+This manual describes the records held by the private body trading as XL Media and explains how a requester may request access to records under PAIA. It applies to the private body identified in the live disclosure panel below.
+
+2. CONTACT DETAILS OF THE INFORMATION OFFICER
+The Information Officer is the proprietor or the person designated in Admin → Settings. The live name, email, telephone, physical business address and legal service address are shown in the disclosure panel below and are updated when the owner edits Store Settings.
+
+3. GUIDE BY THE INFORMATION REGULATOR
+The Information Regulator publishes a guide (including in accessible formats) on how to use PAIA to obtain access to records. Requesters may obtain the guide from the Information Regulator (South Africa) at https://inforeg.org.za or using the contact details displayed by the store.
+
+4. RECORDS AVAILABLE WITHOUT A PAIA REQUEST
+The storefront publicly displays products, departments, published policies and live seller/contact disclosures. Information available on the website does not require a PAIA request. A person's own personal information may be requested under POPIA.
+
+5. CATEGORIES OF RECORDS HELD
+Subject to lawful limitations, XL Media may hold: company/sole proprietor registration and identity records; accounting, tax and banking records; supplier and procurement records; customer orders, invoices, payment verifications, delivery records and correspondence; proof-of-payment files; product and catalogue records; POPIA and PAIA compliance records; insurance, contractual and legal records; and website/security logs.
+
+6. HOW TO REQUEST ACCESS — PAIA REQUEST PROCEDURE
+A requester must use the prescribed PAIA request form (Form 2 for a private body, available from the Information Regulator) and submit it to the Information Officer at the email or address shown below. The request must provide sufficient detail to identify the record and the requester, identify the right the requester seeks to exercise or protect, specify the form of access required, state the requester's postal/email address and telephone number, and include proof of identity or authority where applicable.
+The Information Officer may require the prescribed request fee (and, where applicable, an access fee) before processing. Fees are determined in terms of PAIA and the PAIA regulations. The requester will be notified of the decision within 30 days, or within an extended period where permitted by PAIA. If access is refused, the notification will state the reasons and the requester's remedies, including internal appeal or court application where applicable.
+
+7. GROUNDS FOR REFUSAL
+Access may be refused or limited where PAIA permits or requires it, including to protect another person's privacy, commercial confidential information, legal professional privilege, safety, law enforcement, or where a record does not exist. Where a record contains severable information, access may be granted to the remainder with the protected parts redacted.
+
+8. REMEDIES AND COMPLAINTS
+A requester dissatisfied with a decision may lodge an internal appeal or application to court where PAIA provides, or complain to the Information Regulator. Privacy complaints under POPIA may be lodged with the Information Regulator at the contact details published by the Regulator.
+
+9. AVAILABILITY OF THE MANUAL
+This manual is published on the XL Media website and is available for download as a text document from the PAIA page. A copy may also be requested from the Information Officer. The owner must review and update this manual as required by PAIA and the Information Regulator's guidance.`,
   },
 ];
 

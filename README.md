@@ -27,8 +27,9 @@ npm run migrate:apply       # migrate legacy JSON into the configured store
 ## Architecture
 
 See [docs/architecture.md](docs/architecture.md), [docs/environment.md](docs/environment.md),
-[docs/firebase.md](docs/firebase.md), [docs/cloud-run.md](docs/cloud-run.md), [docs/render.md](docs/render.md) (free tier) and the
-[docs/go-live.md](docs/go-live.md) runbook for the first live deployment.
+[docs/firebase.md](docs/firebase.md), [docs/cloud-run.md](docs/cloud-run.md), [docs/render.md](docs/render.md) (free tier),
+[docs/backup-restore.md](docs/backup-restore.md), [docs/mobile-compatibility.md](docs/mobile-compatibility.md)
+and the [docs/go-live.md](docs/go-live.md) runbook for the first live deployment.
 
 In short:
 

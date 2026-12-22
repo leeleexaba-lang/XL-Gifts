@@ -30,6 +30,7 @@ import {
 } from '../../utils/commerce';
 import { generateId } from '../../utils/crypto';
 import { optimiseImageFile } from '../../utils/imageProcessing';
+import { cloneData } from '../../utils/browserCompat';
 import { SafeImage } from '../SafeImage';
 
 interface AdminCatalogTabProps {
@@ -214,13 +215,13 @@ export function AdminCatalogTab({
   };
 
   const openEditProduct = (product: Product) => {
-    const cloned = structuredClone(product);
+    const cloned = cloneData(product);
     if (!cloned.status) cloned.status = 'published';
     if (cloned.collectionEligible === undefined) cloned.collectionEligible = true;
     setEditingProd(cloned);
     setEditingCost(
       productCosts[product.id]
-        ? structuredClone(productCosts[product.id])
+        ? cloneData(productCosts[product.id])
         : { productId: product.id, unitCost: 0, estimatedShippingCost: 0 },
     );
     setSizesText((cloned.sizes ?? []).join(', '));
@@ -464,9 +465,9 @@ export function AdminCatalogTab({
 
   const quickUpdateProduct = async (product: Product, patch: Partial<Product>, message: string) => {
     const ok = await runCatalogAction(async () => {
-      const cloned = structuredClone(product);
+      const cloned = cloneData(product);
       Object.assign(cloned, patch);
-      const cost = productCosts[product.id] ? structuredClone(productCosts[product.id]) : undefined;
+      const cost = productCosts[product.id] ? cloneData(productCosts[product.id]) : undefined;
       await onSaveProduct(cloned, cost);
     });
     if (ok) setNotice(message);
@@ -2150,7 +2151,7 @@ export function AdminCatalogTab({
                 <button
                   type="button"
                   onClick={() => {
-                    setEditingDept(structuredClone(d));
+                    setEditingDept(cloneData(d));
                     setSubcatText(d.subcategories.join(', '));
                   }}
                   className="inline-flex items-center justify-center px-3 min-h-[44px] border border-[#17233C] text-[#17233C] font-medium hover:bg-[#17233C] hover:text-white cursor-pointer"
@@ -2386,7 +2387,7 @@ export function AdminCatalogTab({
               <div className="flex flex-wrap gap-2 text-[12px] shrink-0">
                 <button
                   type="button"
-                  onClick={() => setEditingSup(structuredClone(s))}
+                  onClick={() => setEditingSup(cloneData(s))}
                   className="inline-flex items-center justify-center px-3 min-h-[44px] border border-[#17233C] text-[#17233C] font-medium hover:bg-[#17233C] hover:text-white cursor-pointer"
                 >
                   Edit

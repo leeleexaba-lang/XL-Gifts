@@ -28,6 +28,12 @@ import {
   isSafeUrl,
   computeInventoryAdjustment,
 } from '../../src/utils/commerce.ts';
+import { getCheckoutReadiness } from '../../src/utils/readiness.ts';
+import {
+  computeLegalContentHash,
+  generateUnsubscribeToken,
+  withLegalMetadata,
+} from '../legalUtils.ts';
 
 const ORDER_MODES = new Set(['personalised_preorder', 'standard', 'custom_quote']);
 const AVAILABILITIES = new Set(['available', 'preorder', 'low_stock', 'out_of_stock', 'archived']);
@@ -40,11 +46,27 @@ export interface StorefrontPayload {
   departments: Department[];
   products: Product[];
   publicConfig: PublicStoreConfig;
-  bankingConfig: BankingConfig;
   legalPages: LegalPage[];
+  checkoutReadiness: {
+    ready: boolean;
+    message: string;
+  };
 }
 
-export interface AdminStatePayload extends StorefrontPayload {
+export interface NewsletterSubscriberSummary {
+  id: string;
+  email: string;
+  consent: boolean;
+  consentStatus: 'subscribed' | 'unsubscribed';
+  consentAtIso?: string;
+  consentSource?: string;
+  subscribedAtIso?: string;
+  unsubscribedAtIso?: string;
+  unsubscribeToken?: string;
+}
+
+export interface AdminStatePayload extends Omit<StorefrontPayload, 'checkoutReadiness'> {
+  checkoutReadiness?: { ready: boolean; message: string };
   productCosts: Record<string, ProductCost>;
   suppliers: Supplier[];
   orders: Awaited<ReturnType<import('./orders.ts').OrderService['listOrders']>>;
@@ -52,6 +74,7 @@ export interface AdminStatePayload extends StorefrontPayload {
   emailTemplates: EmailTemplate[];
   quoteRequests: QuoteRequest[];
   newsletterCount: number;
+  newsletterSubscribers: NewsletterSubscriberSummary[];
 }
 
 function merge<T extends { id: string }>(defaults: T, stored: Record<string, unknown> | null): T {
@@ -214,21 +237,105 @@ export class CatalogueService {
     return snapshots.map((snapshot) => snapshot.data as unknown as T);
   }
 
+  /**
+   * Idempotent, non-destructive legal-page migration:
+   * - Upgrades only pages still carrying the untouched legacy placeholder
+   *   marker "Update before launch" to the current v2 templates.
+   * - Adds the new PAIA page when it is missing.
+   * - Never overwrites pages the owner has edited.
+   * - Adds deterministic version/contentHash metadata for policy snapshots.
+   */
+  async ensureLegalPagesCurrent(): Promise<LegalPage[]> {
+    const snapshots = await this.store.list('legalPages', { limit: 500 });
+    const existingById = new Map<string, LegalPage>();
+    for (const snapshot of snapshots) {
+      existingById.set(snapshot.id, snapshot.data as unknown as LegalPage);
+    }
+    const nowIso = new Date().toISOString();
+    const defaultsById = new Map(DEFAULT_LEGAL_PAGES.map((page) => [page.id, page]));
+    const writes: Array<[string, Record<string, unknown>]> = [];
+
+    for (const [id, existing] of existingById) {
+      let page: LegalPage = existing;
+      const legacyPlaceholder =
+        String(existing.lastReviewed ?? '').trim() === 'Update before launch';
+      if (legacyPlaceholder && defaultsById.has(id)) {
+        page = { ...defaultsById.get(id)!, id, updatedAtIso: nowIso };
+      } else {
+        page = {
+          ...existing,
+          title: String(existing.title ?? id),
+          subtitle: String(existing.subtitle ?? ''),
+          content: String(existing.content ?? ''),
+          lastReviewed: String(existing.lastReviewed ?? ''),
+        };
+      }
+      const hash = computeLegalContentHash(page);
+      if (
+        legacyPlaceholder ||
+        existing.contentHash !== hash ||
+        !existing.version ||
+        !existing.updatedAtIso
+      ) {
+        const enriched = withLegalMetadata(
+          { ...page, updatedAtIso: legacyPlaceholder ? nowIso : page.updatedAtIso || nowIso },
+          nowIso,
+        );
+        writes.push([`legalPages/${id}`, cleanData(enriched)]);
+        existingById.set(id, enriched);
+      }
+    }
+
+    // Add the new PAIA page (or any default page on a brand-new store) when
+    // it does not exist. Existing owner-edited or owner-deleted pages are
+    // otherwise left alone.
+    const paiaDefault = defaultsById.get('paia');
+    if (paiaDefault && !existingById.has('paia')) {
+      const enriched = withLegalMetadata({ ...paiaDefault, updatedAtIso: nowIso }, nowIso);
+      writes.push(['legalPages/paia', cleanData(enriched)]);
+      existingById.set('paia', enriched);
+    }
+
+    for (const [docPath, data] of writes) {
+      await this.store.set(docPath, data);
+    }
+
+    const orderedIds = DEFAULT_LEGAL_PAGES.map((page) => page.id);
+    const ordered = orderedIds
+      .map((id) => existingById.get(id))
+      .filter((page): page is LegalPage => Boolean(page));
+    for (const [id, page] of existingById) {
+      if (!orderedIds.includes(id)) ordered.push(page);
+    }
+    return ordered;
+  }
+
   async bootstrap(): Promise<StorefrontPayload> {
     const [departments, products, publicConfigRaw, bankingRaw, legalPages] = await Promise.all([
       this.readCollection<Department>('departments'),
       this.readCollection<Product>('products', 1000),
       this.store.get('storeConfig/public'),
       this.store.get('storeConfig/banking'),
-      this.readCollection<LegalPage>('legalPages'),
+      this.ensureLegalPagesCurrent(),
     ]);
+
+    const publicConfig = merge(DEFAULT_PUBLIC_CONFIG, publicConfigRaw);
+    const bankingConfig = merge(DEFAULT_BANKING_CONFIG, bankingRaw);
+    const readiness = getCheckoutReadiness(publicConfig, bankingConfig);
 
     return {
       departments: departments.filter((dept) => dept.active).sort(bySortOrder),
       products: products.filter((product) => isProductVisibleOnStorefront(product)),
-      publicConfig: merge(DEFAULT_PUBLIC_CONFIG, publicConfigRaw),
-      bankingConfig: merge(DEFAULT_BANKING_CONFIG, bankingRaw),
+      publicConfig,
       legalPages,
+      // Public response exposes only the readiness state and a generic
+      // customer message — never banking details or internal configuration.
+      checkoutReadiness: {
+        ready: readiness.ready,
+        message: readiness.ready
+          ? 'Checkout is available.'
+          : 'Online checkout is temporarily unavailable while the store owner verifies mandatory seller, contact and banking details. Please contact us directly to place an order.',
+      },
     };
   }
 
@@ -244,6 +351,7 @@ export class CatalogueService {
     emailTemplates: EmailTemplate[];
     quoteRequests: QuoteRequest[];
     newsletterCount: number;
+    newsletterSubscribers: NewsletterSubscriberSummary[];
   }> {
     const [
       departments,
@@ -265,7 +373,7 @@ export class CatalogueService {
       this.store.get('storeConfig/public'),
       this.store.get('storeConfig/banking'),
       this.store.get('storeConfig/integrations'),
-      this.readCollection<LegalPage>('legalPages'),
+      this.ensureLegalPagesCurrent(),
       this.readCollection<EmailTemplate>('emailTemplates'),
       this.readCollection<QuoteRequest>('quoteRequests'),
       this.store.list('newsletterSubscribers', { limit: 5000 }),
@@ -273,6 +381,23 @@ export class CatalogueService {
 
     const productCosts: Record<string, ProductCost> = {};
     for (const cost of costs) productCosts[cost.productId] = cost;
+
+    const subscribers: NewsletterSubscriberSummary[] = newsletter.map((snapshot) => {
+      const row = snapshot.data as Record<string, unknown>;
+      const consentStatus =
+        row.consentStatus === 'unsubscribed' || row.consent === false ? 'unsubscribed' : 'subscribed';
+      return {
+        id: snapshot.id,
+        email: String(row.email ?? ''),
+        consent: consentStatus === 'subscribed',
+        consentStatus,
+        consentAtIso: typeof row.consentAtIso === 'string' ? row.consentAtIso : undefined,
+        consentSource: typeof row.consentSource === 'string' ? row.consentSource : undefined,
+        subscribedAtIso: typeof row.subscribedAtIso === 'string' ? row.subscribedAtIso : undefined,
+        unsubscribedAtIso: typeof row.unsubscribedAtIso === 'string' ? row.unsubscribedAtIso : undefined,
+        unsubscribeToken: typeof row.unsubscribeToken === 'string' ? row.unsubscribeToken : undefined,
+      };
+    });
 
     return {
       departments: departments.sort(bySortOrder),
@@ -287,7 +412,8 @@ export class CatalogueService {
       quoteRequests: quoteRequests.sort((a, b) =>
         String(b.createdAtIso ?? '').localeCompare(String(a.createdAtIso ?? '')),
       ),
-      newsletterCount: newsletter.length,
+      newsletterCount: subscribers.filter((entry) => entry.consent).length,
+      newsletterSubscribers: subscribers,
     };
   }
 
@@ -608,26 +734,29 @@ export class CatalogueService {
     publicConfig: PublicStoreConfig;
     bankingConfig: BankingConfig;
     integrationsConfig: IntegrationsConfig;
+    bankingChanged: boolean;
+    bankingVerificationReset: boolean;
+    outstandingBalanceOrderCount: number;
+    bankingChangeWarning?: string;
   }> {
     const [storedPublic, storedBanking, storedIntegrations] = await Promise.all([
       this.store.get('storeConfig/public'),
       this.store.get('storeConfig/banking'),
       this.store.get('storeConfig/integrations'),
     ]);
+    const nowIso = new Date().toISOString();
 
-    const safePublicInput: Partial<PublicStoreConfig> = { ...(input.publicConfig ?? {}) };
-    const logoFields: Array<[keyof PublicStoreConfig, string]> = [
-      ['logoUrl', 'Header logo'],
-      ['logoLightUrl', 'Footer light logo'],
-      ['faviconUrl', 'Browser favicon'],
-    ];
-    for (const [key, label] of logoFields) {
-      if (!(key in safePublicInput)) continue;
-      const rawValue = safePublicInput[key];
+    const existingPublic = merge(DEFAULT_PUBLIC_CONFIG, storedPublic);
+    const rawPublic = input.publicConfig ?? {};
+    const nextPublic: PublicStoreConfig = { ...existingPublic, id: 'public', currency: 'ZAR' };
+
+    const logoSafe = async (key: 'logoUrl' | 'logoLightUrl' | 'faviconUrl', label: string) => {
+      if (!(key in rawPublic)) return;
+      const rawValue = (rawPublic as Record<string, unknown>)[key];
       const text = typeof rawValue === 'string' ? rawValue.trim() : '';
       if (!text) {
-        (safePublicInput as Record<string, unknown>)[key] = '';
-        continue;
+        (nextPublic as unknown as Record<string, unknown>)[key] = '';
+        return;
       }
       if (typeof rawValue !== 'string' || text.length > 1000 || !isSafeUrl(text)) {
         throw new StoreError(
@@ -635,60 +764,233 @@ export class CatalogueService {
           `${label} must be a valid https://, http://, or site-relative image URL.`,
         );
       }
-      (safePublicInput as Record<string, unknown>)[key] = text;
+      (nextPublic as unknown as Record<string, unknown>)[key] = text;
+    };
+    await logoSafe('logoUrl', 'Header logo');
+    await logoSafe('logoLightUrl', 'Footer light logo');
+    await logoSafe('faviconUrl', 'Browser favicon');
+
+    const publicStringLimits: Array<[keyof PublicStoreConfig, number]> = [
+      ['storeName', 120],
+      ['logoText', 80],
+      ['tagline', 240],
+      ['contactEmail', 220],
+      ['whatsappNumber', 60],
+      ['operatingArea', 200],
+      ['legalEntityType', 160],
+      ['legalSellerName', 160],
+      ['legalDisclosure', 4000],
+      ['registrationNumber', 200],
+      ['physicalAddress', 600],
+      ['legalServiceAddress', 600],
+      ['collectionAddress', 600],
+      ['courierReturnsAddress', 600],
+      ['businessPhone', 80],
+      ['websiteUrl', 500],
+      ['supportHours', 240],
+      ['supportResponseTime', 240],
+      ['deliveryTimeframe', 3000],
+      ['returnsPolicySummary', 3000],
+      ['accreditationDetails', 1500],
+      ['popiaInformationOfficerName', 160],
+      ['popiaInformationOfficerEmail', 220],
+      ['popiaInformationOfficerPhone', 80],
+      ['informationRegulatorContact', 1500],
+      ['deliveryPolicySummary', 1500],
+      ['collectionLocation', 400],
+      ['collectionInstructions', 1500],
+      ['vatNumber', 80],
+      ['socialInstagram', 500],
+      ['socialFacebook', 500],
+      ['socialTikTok', 500],
+      ['announcementBanner', 500],
+    ];
+    for (const [key, maxLength] of publicStringLimits) {
+      if (key in rawPublic) {
+        (nextPublic as unknown as Record<string, unknown>)[key] = cleanString(
+          (rawPublic as Record<string, unknown>)[key],
+          maxLength,
+        );
+      }
+    }
+    const publicNumbers: Array<[keyof PublicStoreConfig, number, number]> = [
+      ['standardDeliveryFee', 0, 1_000_000],
+      ['freeDeliveryThreshold', 0, 1_000_000],
+      ['defaultDepositPercentage', 0, 100],
+      ['vatRate', 0, 100],
+    ];
+    for (const [key, min, max] of publicNumbers) {
+      if (key in rawPublic) {
+        const num = Number((rawPublic as Record<string, unknown>)[key]);
+        if (!Number.isFinite(num)) throw new StoreError(400, `Invalid numeric setting for ${String(key)}.`);
+        (nextPublic as unknown as Record<string, unknown>)[key] = Math.min(max, Math.max(min, num));
+      }
+    }
+    if ('collectionEnabled' in rawPublic) {
+      nextPublic.collectionEnabled = rawPublic.collectionEnabled === true;
+    }
+    if ('vatRegistered' in rawPublic) {
+      nextPublic.vatRegistered = rawPublic.vatRegistered === true;
+    }
+    if (nextPublic.vatRegistered !== true) {
+      nextPublic.vatRate = 0;
+    }
+    if (!nextPublic.vatRegistered) {
+      nextPublic.vatNumber = nextPublic.vatNumber || 'Not VAT registered';
     }
 
-    const publicConfig: PublicStoreConfig = {
-      ...merge(DEFAULT_PUBLIC_CONFIG, storedPublic),
-      ...safePublicInput,
-      id: 'public',
-      currency: 'ZAR',
-    };
-    const bankingConfig: BankingConfig = {
-      ...merge(DEFAULT_BANKING_CONFIG, storedBanking),
-      ...(input.bankingConfig ?? {}),
+    const existingBanking = merge(DEFAULT_BANKING_CONFIG, storedBanking);
+    const rawBanking = input.bankingConfig ?? {};
+    const sanitisedBanking: BankingConfig = {
+      ...existingBanking,
       id: 'banking',
+      bankName: 'bankName' in rawBanking ? cleanString(rawBanking.bankName, 120) : existingBanking.bankName,
+      accountHolder:
+        'accountHolder' in rawBanking
+          ? cleanString(rawBanking.accountHolder, 160)
+          : existingBanking.accountHolder,
+      accountType:
+        'accountType' in rawBanking ? cleanString(rawBanking.accountType, 80) : existingBanking.accountType,
+      accountNumber:
+        'accountNumber' in rawBanking
+          ? cleanString(rawBanking.accountNumber, 60)
+          : existingBanking.accountNumber,
+      branchCode:
+        'branchCode' in rawBanking ? cleanString(rawBanking.branchCode, 30) : existingBanking.branchCode,
+      paymentInstructions:
+        'paymentInstructions' in rawBanking
+          ? cleanString(rawBanking.paymentInstructions, 2000)
+          : existingBanking.paymentInstructions,
     };
+
+    const identityKeys = [
+      'bankName',
+      'accountHolder',
+      'accountType',
+      'accountNumber',
+      'branchCode',
+    ] as const;
+    const bankIdentityChanged = identityKeys.some(
+      (key) => sanitisedBanking[key] !== existingBanking[key],
+    );
+    const hasStoredBankingDoc = Boolean(storedBanking);
+    let bankingVerificationReset = false;
+
+    if (bankIdentityChanged) {
+      // Any change to bank identity fields always resets verification. The
+      // only exception is a database with no stored banking document at all
+      // (brand-new install), which may be configured in one explicit save.
+      const allowFirstTimeOneStep = !hasStoredBankingDoc && rawBanking.isConfigured === true;
+      sanitisedBanking.isConfigured = allowFirstTimeOneStep;
+      sanitisedBanking.lastChangedAtIso = nowIso;
+      sanitisedBanking.lastChangedBy = actor;
+      delete sanitisedBanking.lastVerifiedAtIso;
+      delete sanitisedBanking.lastVerifiedBy;
+      if (allowFirstTimeOneStep) {
+        sanitisedBanking.lastVerifiedAtIso = nowIso;
+        sanitisedBanking.lastVerifiedBy = actor;
+      } else {
+        bankingVerificationReset = true;
+      }
+    } else {
+      const requestedVerified =
+        'isConfigured' in rawBanking ? rawBanking.isConfigured === true : existingBanking.isConfigured;
+      sanitisedBanking.isConfigured = requestedVerified;
+      if (requestedVerified && !existingBanking.isConfigured) {
+        sanitisedBanking.lastVerifiedAtIso = nowIso;
+        sanitisedBanking.lastVerifiedBy = actor;
+      }
+      if (!requestedVerified) {
+        delete sanitisedBanking.lastVerifiedAtIso;
+        delete sanitisedBanking.lastVerifiedBy;
+      }
+    }
+
+    let outstandingBalanceOrderCount = 0;
+    let bankingChangeWarning: string | undefined;
+    if (bankIdentityChanged) {
+      const orderSnapshots = await this.store.list('orders', { limit: 10000 });
+      outstandingBalanceOrderCount = orderSnapshots.filter((snapshot) => {
+        const status = String(snapshot.data.status ?? '');
+        const balance = Number(snapshot.data.balanceRemaining ?? 0);
+        return (
+          Number.isFinite(balance) &&
+          balance > 0.005 &&
+          !['Cancelled', 'Refunded'].includes(status)
+        );
+      }).length;
+      bankingChangeWarning =
+        `Banking details changed. New orders use the new details only after you verify them in a separate save.` +
+        (outstandingBalanceOrderCount > 0
+          ? ` ${outstandingBalanceOrderCount} existing order(s) still have an outstanding balance — contact those customers before they pay, because their per-order confirmation keeps the original snapshot.`
+          : ' No existing orders currently have an outstanding balance.');
+    }
+
     const integrationsConfig: IntegrationsConfig = {
       ...merge(DEFAULT_INTEGRATIONS_CONFIG, storedIntegrations),
       ...(input.integrationsConfig ?? {}),
       id: 'integrations',
+      activePaymentMethod: 'eft',
     };
 
-    const nowIso = new Date().toISOString();
     await this.store.runTransaction(async (tx) => {
-      tx.set('storeConfig/public', cleanData({ ...publicConfig, updatedAtIso: nowIso }));
-      tx.set('storeConfig/banking', cleanData({ ...bankingConfig, updatedAtIso: nowIso }));
+      tx.set('storeConfig/public', cleanData({ ...nextPublic, updatedAtIso: nowIso }));
+      tx.set('storeConfig/banking', cleanData({ ...sanitisedBanking, updatedAtIso: nowIso }));
       tx.set('storeConfig/integrations', cleanData({ ...integrationsConfig, updatedAtIso: nowIso }));
     });
 
     await this.recordAdminAudit({
       actor,
-      action: 'settings_saved',
+      action: bankIdentityChanged ? 'banking_details_changed' : 'settings_saved',
       entity: 'storeConfig',
-      entityId: 'public',
-      summary: 'Store, banking and integration settings updated.',
+      entityId: 'banking',
+      summary: bankIdentityChanged
+        ? `Store settings updated; banking identity details changed and verification reset. Outstanding-balance orders: ${outstandingBalanceOrderCount}.`
+        : `Store settings saved; banking verified status: ${sanitisedBanking.isConfigured ? 'verified' : 'unverified'}.`,
     });
 
-    return { publicConfig, bankingConfig, integrationsConfig };
+    return {
+      publicConfig: nextPublic,
+      bankingConfig: sanitisedBanking,
+      integrationsConfig,
+      bankingChanged: bankIdentityChanged,
+      bankingVerificationReset,
+      outstandingBalanceOrderCount,
+      ...(bankingChangeWarning ? { bankingChangeWarning } : {}),
+    };
   }
 
   async saveLegalPage(page: LegalPage, actor: string): Promise<LegalPage> {
     if (!page || typeof page.title !== 'string' || typeof page.content !== 'string') {
       throw new StoreError(400, 'Valid legal page title and content required.');
     }
-    await this.store.set(
-      `legalPages/${page.id}`,
-      cleanData({ ...page, updatedAtIso: new Date().toISOString() }),
+    const id = cleanString(page.id, 80);
+    const title = cleanString(page.title, 160);
+    const content = String(page.content ?? '').trim();
+    if (!id || !title || !content) {
+      throw new StoreError(400, 'Legal page id, title and content are required.');
+    }
+    const nowIso = new Date().toISOString();
+    const saved = withLegalMetadata(
+      {
+        id,
+        title,
+        subtitle: cleanString(page.subtitle, 400),
+        content: content.slice(0, 60000),
+        lastReviewed: cleanString(page.lastReviewed, 200) || 'Reviewed by store owner',
+        updatedAtIso: nowIso,
+      },
+      nowIso,
     );
+    await this.store.set(`legalPages/${id}`, cleanData(saved));
     await this.recordAdminAudit({
       actor,
       action: 'legal_page_saved',
       entity: 'legalPages',
-      entityId: page.id,
-      summary: `Legal page "${page.title}" saved.`,
+      entityId: id,
+      summary: `Legal page "${title}" saved (version ${saved.version ?? 'unknown'}).`,
     });
-    return page;
+    return saved;
   }
 
   async saveEmailTemplate(template: EmailTemplate, actor: string): Promise<EmailTemplate> {
@@ -741,14 +1043,132 @@ export class CatalogueService {
     return quote;
   }
 
-  async subscribeNewsletter(email: string): Promise<void> {
-    const id = `nl_${sha256HexServer(email).slice(0, 32)}`;
+  async subscribeNewsletter(email: string, source = 'website_newsletter_form'): Promise<void> {
+    const cleanEmail = email.trim().toLowerCase();
+    const id = `nl_${sha256HexServer(cleanEmail).slice(0, 32)}`;
+    const suppressed = await this.store.get(`newsletterSuppressions/${id}`);
+    if (suppressed) {
+      throw new StoreError(
+        409,
+        'This email address previously unsubscribed from XL Media updates and cannot be re-subscribed automatically. Please contact us if you believe this is an error.',
+      );
+    }
     const existing = await this.store.get(`newsletterSubscribers/${id}`);
-    if (existing) return;
+    if (existing) {
+      const status = String((existing as Record<string, unknown>).consentStatus ?? '');
+      if ((existing as Record<string, unknown>).consent === false || status === 'unsubscribed') {
+        throw new StoreError(
+          409,
+          'This email address previously unsubscribed from XL Media updates and cannot be re-subscribed automatically.',
+        );
+      }
+      return;
+    }
+    const nowIso = new Date().toISOString();
     await this.store.set(
       `newsletterSubscribers/${id}`,
-      cleanData({ email, consent: true, subscribedAtIso: new Date().toISOString() }),
+      cleanData({
+        email: cleanEmail,
+        consent: true,
+        consentAtIso: nowIso,
+        consentStatus: 'subscribed',
+        consentSource: cleanString(source, 80) || 'website_newsletter_form',
+        subscribedAtIso: nowIso,
+        unsubscribeToken: generateUnsubscribeToken(),
+      }),
     );
+  }
+
+  async unsubscribeNewsletter(input: { token?: string; email?: string }): Promise<{ ok: true }> {
+    const nowIso = new Date().toISOString();
+    const token = typeof input.token === 'string' ? input.token.trim() : '';
+    const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
+    let subscriberId: string | null = null;
+    let subscriber: Record<string, unknown> | null = null;
+
+    if (token) {
+      const snapshots = await this.store.list('newsletterSubscribers', { limit: 20000 });
+      const found = snapshots.find(
+        (snapshot) => String(snapshot.data.unsubscribeToken ?? '') === token,
+      );
+      if (found) {
+        subscriberId = found.id;
+        subscriber = found.data;
+      }
+    } else if (email) {
+      const id = `nl_${sha256HexServer(email).slice(0, 32)}`;
+      const existing = await this.store.get(`newsletterSubscribers/${id}`);
+      if (existing) {
+        subscriberId = id;
+        subscriber = existing;
+      }
+    }
+
+    if (!subscriberId || !subscriber) {
+      // Do not reveal whether an address/token exists.
+      return { ok: true };
+    }
+
+    const storedEmail = String(subscriber.email ?? email).trim().toLowerCase();
+    const id = subscriberId;
+    await this.store.set(
+      `newsletterSubscribers/${id}`,
+      cleanData({
+        ...subscriber,
+        consent: false,
+        consentStatus: 'unsubscribed',
+        unsubscribedAtIso: nowIso,
+        consentWithdrawnAtIso: nowIso,
+      }),
+    );
+    await this.store.set(
+      `newsletterSuppressions/${id}`,
+      cleanData({
+        emailHash: id,
+        unsubscribedAtIso: nowIso,
+        source: token ? 'unsubscribe_token' : 'unsubscribe_email',
+        email: storedEmail,
+      }),
+    );
+    return { ok: true };
+  }
+
+  async paiaManualText(): Promise<{ fileName: string; text: string }> {
+    const [publicRaw, pageRaw] = await Promise.all([
+      this.store.get('storeConfig/public'),
+      this.store.get('legalPages/paia'),
+    ]);
+    const config = merge(DEFAULT_PUBLIC_CONFIG, publicRaw);
+    const page = (pageRaw as unknown as LegalPage) ?? DEFAULT_LEGAL_PAGES.find((p) => p.id === 'paia')!;
+    const lines = [
+      'PAIA MANUAL — PRIVATE BODY',
+      `${config.storeName} (${config.legalEntityType})`,
+      `Legal seller / proprietor: ${config.legalSellerName}`,
+      `Physical business address: ${config.physicalAddress}`,
+      `Address for legal service: ${config.legalServiceAddress}`,
+      `Business telephone: ${config.businessPhone}`,
+      `Support email: ${config.contactEmail}`,
+      `Website: ${config.websiteUrl}`,
+      `Registration status: ${config.registrationNumber}`,
+      `Information Officer: ${config.popiaInformationOfficerName || config.legalSellerName}`,
+      `Information Officer email: ${config.popiaInformationOfficerEmail || config.contactEmail}`,
+      `Information Officer telephone: ${config.popiaInformationOfficerPhone || config.businessPhone}`,
+      `Information Regulator: ${config.informationRegulatorContact}`,
+      `Last reviewed label: ${page.lastReviewed || 'Not stated'}`,
+      `Manual version: ${page.version || 'current'}`,
+      '',
+      '============================================================',
+      page.title || 'PAIA Manual (Private Body)',
+      '============================================================',
+      '',
+      page.content,
+      '',
+      'This downloadable manual is generated from the live store settings and editable PAIA page. The owner must review it and confirm current Information Regulator requirements before launch.',
+    ];
+    return {
+      fileName: 'xl-media-paia-manual.txt',
+      text: lines.join('\n'),
+    };
   }
 
   async bulkInventoryUpdate(

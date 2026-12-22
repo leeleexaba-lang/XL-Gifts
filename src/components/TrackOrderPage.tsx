@@ -1,11 +1,11 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { Check, Copy, Search, Upload } from 'lucide-react';
 import {
-  BankingConfig,
+  OrderBankingSnapshot,
   OrderLookupRecord,
-  OrderProof,
   OrderStatus,
   Product,
+  PublicOrderProof,
   PublicStoreConfig,
 } from '../types/domain';
 import {
@@ -14,12 +14,12 @@ import {
   formatZar,
   isOrderNumberFormat,
 } from '../utils/commerce';
+import { copyText as copyTextToClipboard } from '../utils/browserCompat';
 
 interface TrackOrderPageProps {
   initialOrderNumber?: string;
   products: Product[];
   config: PublicStoreConfig;
-  defaultBanking: BankingConfig;
 }
 
 const MILESTONES = [
@@ -36,18 +36,19 @@ export function TrackOrderPage({
   initialOrderNumber,
   products,
   config,
-  defaultBanking,
 }: TrackOrderPageProps) {
   const [orderNumber, setOrderNumber] = useState(initialOrderNumber ?? '');
   const [verifier, setVerifier] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const [submittedVerifier, setSubmittedVerifier] = useState('');
   const [result, setResult] = useState<{
     lookup: OrderLookupRecord;
-    lookupHash: string;
-    proofs: Array<{ id: string; fileName: string; kind: string; uploadedAtIso: string }>;
-    banking: BankingConfig;
+    proofs: PublicOrderProof[];
+    banking: OrderBankingSnapshot;
+    collectionLocation?: string;
+    collectionInstructions?: string;
   } | null>(null);
 
   const [copied, setCopied] = useState(false);
@@ -83,11 +84,13 @@ export function TrackOrderPage({
       if (res.ok) {
         const data = (await res.json()) as {
           lookup: OrderLookupRecord;
-          lookupHash: string;
-          proofs: Array<{ id: string; fileName: string; kind: string; uploadedAtIso: string }>;
-          banking: BankingConfig;
+          proofs: PublicOrderProof[];
+          banking: OrderBankingSnapshot;
+          collectionLocation?: string;
+          collectionInstructions?: string;
         };
         setResult(data);
+        setSubmittedVerifier(cleanVerifier);
         return;
       }
 
@@ -150,7 +153,7 @@ export function TrackOrderPage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderNumber: result.lookup.orderNumber,
-          lookupHash: result.lookupHash,
+          verifier: submittedVerifier,
           kind,
           fileName: proofFile.name,
           dataBase64,
@@ -161,7 +164,7 @@ export function TrackOrderPage({
       const data = (await res.json()) as {
         error?: string;
         orderStatus?: OrderStatus;
-        proof?: OrderProof;
+        proof?: PublicOrderProof;
       };
       if (!res.ok) {
         throw new Error(data.error || 'Could not upload proof.');
@@ -399,7 +402,8 @@ export function TrackOrderPage({
             {result.lookup.fulfillmentMethod === 'collection' && (
               <div className="text-[12px] text-slate-600 pt-1">
                 <span className="font-medium text-[#17233C]">Collection location:</span>{' '}
-                {config.collectionLocation}. {config.collectionInstructions}
+                {result.collectionLocation || config.collectionLocation}.{' '}
+                {result.collectionInstructions || config.collectionInstructions}
               </div>
             )}
           </section>
@@ -426,7 +430,7 @@ export function TrackOrderPage({
                   <button
                     type="button"
                     onClick={async () => {
-                      await navigator.clipboard?.writeText(result.lookup.orderNumber).catch(() => {});
+                      await copyTextToClipboard(result.lookup.orderNumber);
                       setCopied(true);
                       setTimeout(() => setCopied(false), 1800);
                     }}

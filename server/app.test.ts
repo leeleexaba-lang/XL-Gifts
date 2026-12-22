@@ -11,6 +11,7 @@ import { createFileStorage } from './fileStorage.ts';
 import { CatalogueService } from './services/catalogue.ts';
 import { OrderService } from './services/orders.ts';
 import { LocalDocumentStore } from './store/localStoreAdapter.ts';
+import { configureCheckoutReady } from './testHelpers.ts';
 
 let server: Server;
 let baseUrl: string;
@@ -22,6 +23,7 @@ before(async () => {
   const orders = new OrderService(store);
   const catalogue = new CatalogueService(store);
   await catalogue.ensureSeeded();
+  await configureCheckoutReady(catalogue);
 
   const admin = createAdminAuth({
     allowlist: new Set(['owner@xlmedia.co.za']),
@@ -197,7 +199,7 @@ test('proof upload is rejected for unknown orders and never confirms payment', a
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       orderNumber: 'XL-999999',
-      lookupHash: 'a'.repeat(64),
+      verifier: 'unknown@example.co.za',
       kind: 'deposit',
       fileName: 'receipt.png',
       dataBase64: `data:image/png;base64,${PNG_1X1}`,
@@ -205,12 +207,25 @@ test('proof upload is rejected for unknown orders and never confirms payment', a
   });
   assert.equal(unknown.status, 404);
 
+  const wrongVerifier = await fetch(`${baseUrl}/api/uploads/proof`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      orderNumber: created.order.orderNumber,
+      verifier: 'wrong-email@example.co.za',
+      kind: 'deposit',
+      fileName: 'receipt.png',
+      dataBase64: `data:image/png;base64,${PNG_1X1}`,
+    }),
+  });
+  assert.equal(wrongVerifier.status, 404);
+
   const uploaded = await fetch(`${baseUrl}/api/uploads/proof`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       orderNumber: created.order.orderNumber,
-      lookupHash: created.order.lookupHash,
+      verifier: 'proof-tester@example.co.za',
       kind: 'deposit',
       fileName: 'receipt.png',
       dataBase64: `data:image/png;base64,${PNG_1X1}`,
@@ -219,6 +234,29 @@ test('proof upload is rejected for unknown orders and never confirms payment', a
   assert.equal(uploaded.status, 201);
   const uploadedBody = (await uploaded.json()) as any;
   assert.equal(uploadedBody.orderStatus, 'Awaiting Deposit Verification');
+  assert.equal(uploadedBody.proof.lookupHash, undefined);
+  assert.equal(uploadedBody.proof.fileId, undefined);
+  assert.equal(uploadedBody.proof.orderId, undefined);
+  assert.equal(uploadedBody.lookupHash, undefined);
+
+  const proofFileId = String(uploadedBody.fileId);
+  const proofQuery = `?token=${encodeURIComponent(created.order.lookupHash)}`;
+  const proofAnonymous = await fetch(`${baseUrl}/api/uploads/proof/${proofFileId}${proofQuery}`);
+  assert.equal(proofAnonymous.status, 401);
+  const proofGuest = await fetch(`${baseUrl}/api/uploads/proof/${proofFileId}${proofQuery}`, {
+    headers: { authorization: 'Bearer guest-token' },
+  });
+  assert.equal(proofGuest.status, 403);
+  const proofAdmin = await fetch(`${baseUrl}/api/uploads/proof/${proofFileId}`, {
+    headers: { authorization: 'Bearer admin-token' },
+  });
+  assert.equal(proofAdmin.status, 200);
+  assert.equal(proofAdmin.headers.get('content-type'), 'image/png');
+  assert.equal(proofAdmin.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(
+    Buffer.from(await proofAdmin.arrayBuffer()),
+    Buffer.from(PNG_1X1, 'base64'),
+  );
 
   const tracked = (await (
     await fetch(`${baseUrl}/api/orders/track`, {
@@ -234,6 +272,12 @@ test('proof upload is rejected for unknown orders and never confirms payment', a
   // Uploading a proof must never mark the order as paid.
   assert.equal(tracked.lookup.amountPaid, 0);
   assert.equal(tracked.lookup.status, 'Awaiting Deposit Verification');
+  assert.equal(tracked.proofs.length, 1);
+  assert.equal(tracked.proofs[0].lookupHash, undefined);
+  assert.equal(tracked.proofs[0].fileId, undefined);
+  assert.equal(tracked.proofs[0].orderId, undefined);
+  assert.equal(tracked.lookupHash, undefined);
+  assert.equal(tracked.banking.bankName, 'Test Bank');
 });
 
 test('product image upload requires admin, validates bytes and streams publicly', async () => {
@@ -400,5 +444,204 @@ test('admin product lifecycle is enforced end-to-end and order-referenced delete
     headers,
   });
   assert.equal(tempDelete.status, 200);
+});
+
+test('storefront bootstrap hides banking details and reports checkout readiness', async () => {
+  const response = await fetch(`${baseUrl}/api/store/bootstrap`);
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  const payload = JSON.parse(text) as any;
+  assert.equal(payload.checkoutReadiness.ready, true);
+  assert.equal('bankingConfig' in payload, false);
+  assert.equal('banking' in payload, false);
+  assert.equal(text.includes('1234567890'), false);
+  assert.equal(text.includes('bankName'), false);
+  assert.equal(text.includes('[Configure Bank Name in Admin]'), false);
+  assert.ok(Array.isArray(payload.legalPages));
+  assert.ok(payload.legalPages.some((page: any) => page.id === 'paia'));
+});
+
+test('security headers and CSP are applied to API and document responses', async () => {
+  const response = await fetch(`${baseUrl}/api/health`, {
+    headers: { 'x-forwarded-proto': 'https' },
+  });
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.match(response.headers.get('permissions-policy') ?? '', /camera=\(\)/);
+  assert.match(response.headers.get('strict-transport-security') ?? '', /max-age=31536000/);
+  const csp = response.headers.get('content-security-policy') ?? '';
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /script-src [^;]*'self'/);
+  assert.match(csp, /script-src [^;]*data:/);
+  assert.match(csp, /script-src [^;]*https:\/\/apis\.google\.com/);
+  assert.match(csp, /style-src [^;]*fonts\.googleapis\.com/);
+  assert.match(csp, /connect-src [^;]*firestore\.googleapis\.com/);
+  assert.match(csp, /img-src [^;]*data:/);
+  assert.match(csp, /base-uri 'self'/);
+});
+
+test('customer checkout response excludes supplier, internal and audit fields', async () => {
+  const bootstrap = (await (await fetch(`${baseUrl}/api/store/bootstrap`)).json()) as any;
+  const product = bootstrap.products.find(
+    (entry: any) =>
+      entry.orderMode !== 'custom_quote' &&
+      entry.availability !== 'out_of_stock' &&
+      entry.availability !== 'archived',
+  );
+  assert.ok(product);
+  const response = await fetch(`${baseUrl}/api/orders/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      customerName: 'DTO Privacy Tester',
+      customerEmail: 'dto-privacy@example.co.za',
+      customerPhone: '082 555 1111',
+      fulfillmentMethod: 'collection',
+      termsAccepted: true,
+      personalisationPolicyAccepted: true,
+      items: [
+        {
+          productId: product.id,
+          quantity: 1,
+          selectedColour: product.colours?.[0]?.name,
+          selectedSize: product.sizes?.[0],
+          personalisation: Object.fromEntries(
+            ((product.personalisationFields ?? []) as Array<{ key: string }>).map((field) => [
+              field.key,
+              'Test',
+            ]),
+          ),
+        },
+      ],
+    }),
+  });
+  assert.equal(response.status, 201);
+  const text = await response.text();
+  const payload = JSON.parse(text) as any;
+  for (const forbidden of [
+    'lookupHash',
+    'trackingCodeHash',
+    'idempotencyKey',
+    'supplierCost',
+    'actualDeliveryCost',
+    'internalNotes',
+    'supplierTracking',
+    'auditLogs',
+    'payments',
+  ]) {
+    assert.equal(forbidden in payload.order, false, `customer order leaked ${forbidden}`);
+    assert.equal(text.includes(`"${forbidden}"`), false, `response body leaked ${forbidden}`);
+  }
+  assert.ok(payload.order.bankingSnapshot);
+  assert.equal(payload.order.bankingSnapshot.bankName, 'Test Bank');
+  assert.equal(payload.banking.bankName, 'Test Bank');
+  assert.ok(Array.isArray(payload.order.acceptedPolicies));
+  assert.ok(payload.order.acceptedPolicies.length >= 6);
+});
+
+test('newsletter endpoints require consent, allow unsubscribe and block re-subscription', async () => {
+  const noConsent = await fetch(`${baseUrl}/api/newsletter`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'no-consent@example.co.za' }),
+  });
+  assert.equal(noConsent.status, 400);
+
+  const email = 'http-newsletter@example.co.za';
+  const subscribed = await fetch(`${baseUrl}/api/newsletter`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      consent: true,
+      source: 'homepage_newsletter_form',
+    }),
+  });
+  assert.equal(subscribed.status, 201);
+  assert.deepEqual(await subscribed.json(), { ok: true });
+
+  const state = (await (
+    await fetch(`${baseUrl}/api/admin/state`, {
+      headers: { authorization: 'Bearer admin-token' },
+    })
+  ).json()) as any;
+  const subscriber = state.newsletterSubscribers.find((entry: any) => entry.email === email);
+  assert.ok(subscriber);
+  assert.equal(subscriber.consent, true);
+  assert.equal(subscriber.consentStatus, 'subscribed');
+  assert.equal(subscriber.consentSource, 'homepage_newsletter_form');
+  assert.ok(subscriber.consentAtIso);
+  assert.ok(subscriber.unsubscribeToken);
+
+  const unsubscribedByToken = await fetch(
+    `${baseUrl}/api/newsletter/unsubscribe?token=${encodeURIComponent(subscriber.unsubscribeToken)}`,
+  );
+  assert.equal(unsubscribedByToken.status, 200);
+  assert.deepEqual(await unsubscribedByToken.json(), { ok: true });
+
+  const resubscribe = await fetch(`${baseUrl}/api/newsletter`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, consent: true }),
+  });
+  assert.equal(resubscribe.status, 409);
+
+  const secondEmail = 'http-newsletter-two@example.co.za';
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/api/newsletter`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: secondEmail, consent: true, source: 'footer_form' }),
+      })
+    ).status,
+    201,
+  );
+  const unsubscribedByEmail = await fetch(`${baseUrl}/api/newsletter/unsubscribe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: secondEmail }),
+  });
+  assert.equal(unsubscribedByEmail.status, 200);
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/api/newsletter`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: secondEmail, consent: true }),
+      })
+    ).status,
+    409,
+  );
+
+  // Unknown addresses return the same acknowledgement without enumeration.
+  const unknown = await fetch(`${baseUrl}/api/newsletter/unsubscribe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'never-subscribed@example.co.za' }),
+  });
+  assert.equal(unknown.status, 200);
+});
+
+test('PAIA private-body manual is available inline and as a download with live seller details', async () => {
+  const inline = await fetch(`${baseUrl}/api/legal/paia-manual`);
+  assert.equal(inline.status, 200);
+  assert.match(inline.headers.get('content-type') ?? '', /text\/plain/);
+  assert.match(inline.headers.get('content-disposition') ?? '', /^inline; filename="xl-media-paia-manual\.txt"/);
+  const text = await inline.text();
+  assert.match(text, /PAIA MANUAL — PRIVATE BODY/);
+  assert.match(text, /Test Proprietor/);
+  assert.match(text, /owner@xlmedia\.co\.za/);
+  assert.match(text, /Information Officer/);
+
+  const download = await fetch(`${baseUrl}/api/legal/paia-manual?download=1`);
+  assert.equal(download.status, 200);
+  assert.match(
+    download.headers.get('content-disposition') ?? '',
+    /^attachment; filename="xl-media-paia-manual\.txt"/,
+  );
 });
 

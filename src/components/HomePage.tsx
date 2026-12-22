@@ -53,14 +53,20 @@ export function HomePage({ config, departments, products, onNavigate }: HomePage
       const res = await fetch('/api/newsletter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), consent: true }),
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          consent: true,
+          source: 'homepage_newsletter_form',
+        }),
       });
       if (!res.ok) {
         const err = (await res.json()) as { error?: string };
         throw new Error(err.error || 'Could not subscribe right now.');
       }
       setNewsletterState('done');
-      setNewsletterMsg('Thank you — your email has been saved for seasonal releases.');
+      setNewsletterMsg(
+        'Thank you — XL Media has saved your email for occasional seasonal updates. You can unsubscribe at any time using the link in each email or the unsubscribe page.',
+      );
       setEmail('');
       setConsent(false);
     } catch (err) {
@@ -378,8 +384,17 @@ export function HomePage({ config, departments, products, onNavigate }: HomePage
                 className="mt-0.5 accent-[#17233C]"
               />
               <span>
-                I consent to XL Media storing my email address strictly for store updates in line
-                with our POPIA Information Notice.
+                I consent to XL Media storing my email address and sending occasional seasonal
+                release and cut-off updates. This is optional, not required to place an order, and
+                I can unsubscribe at any time. See the{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'legal', pageId: 'popia' })}
+                  className="underline text-[#17233C] cursor-pointer"
+                >
+                  POPIA Information Notice
+                </button>
+                .
               </span>
             </label>
             {newsletterMsg && (
@@ -392,6 +407,17 @@ export function HomePage({ config, departments, products, onNavigate }: HomePage
                 {newsletterMsg}
               </p>
             )}
+            <p className="text-[12px] text-slate-500">
+              Already subscribed and want to opt out?{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate({ page: 'unsubscribe' })}
+                className="underline text-[#17233C] cursor-pointer"
+              >
+                Unsubscribe from XL Media updates
+              </button>
+              .
+            </p>
           </form>
         </div>
       </section>
