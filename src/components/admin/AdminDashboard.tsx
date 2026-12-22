@@ -140,8 +140,8 @@ export function AdminDashboard({
 
   const metrics = useMemo(() => computeOrderMetrics(data?.orders ?? []), [data?.orders]);
   const readiness = useMemo(
-    () => getCheckoutReadiness(data?.publicConfig, data?.bankingConfig),
-    [data?.publicConfig, data?.bankingConfig],
+    () => getCheckoutReadiness(data?.publicConfig, data?.bankingConfig, data?.legalPages),
+    [data?.publicConfig, data?.bankingConfig, data?.legalPages],
   );
 
   if (!adminToken) {

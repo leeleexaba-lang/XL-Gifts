@@ -43,3 +43,18 @@ services:
         sync: false
       - key: APP_URL
         value: https://gifts.xlmedia.co.za
+      # Simulated checkout is never allowed in production; the server also
+      # requires a non-production local backend before honouring it.
+      - key: CHECKOUT_TEST_MODE
+        value: "false"
+      # Optional private scheduled backups. Set the passphrase (>=12 chars) in
+      # the dashboard and toggle the schedule there; Render free tier sleeps
+      # when idle, so keep downloaded encrypted archives as well.
+      - key: BACKUP_SCHEDULE_ENABLED
+        sync: false
+      - key: BACKUP_PASSPHRASE
+        sync: false
+      - key: BACKUP_INTERVAL_HOURS
+        value: "24"
+      - key: BACKUP_RETENTION_COUNT
+        value: "7"

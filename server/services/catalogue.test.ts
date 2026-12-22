@@ -576,3 +576,105 @@ test('newsletter subscription records consent, unsubscribe withdraws it and supp
     ok: true,
   });
 });
+
+test('public storefront config uses an explicit allowlist and strips private compliance fields', async () => {
+  const { catalogue } = await fixture();
+  const actor = 'owner@xlmedia.co.za';
+  const privateReference = 'IO-REG-SECRET-2026-0042';
+  const privateEscalation = 'Private escalation: call proprietor on 082 555 0001 within 1 hour.';
+  await catalogue.saveSettings(
+    {
+      publicConfig: {
+        sellerType: 'sole_proprietor',
+        tradingName: 'XL Media',
+        popiaInformationOfficerRegistrationStatus: 'Not yet registered — confirmation pending',
+        popiaInformationOfficerRegistrationReference: privateReference,
+        popiaInformationOfficerRegisteredDate: '2026-12-01',
+        privacyContact: 'privacy@xlmedia.co.za',
+        privacyRequestMethod: 'Email privacy@xlmedia.co.za with proof of identity.',
+        privacyDataCategories: 'Identity, contact, delivery, order and payment records.',
+        privacyProcessingPurposes: 'Order fulfilment, payment verification, support and legal records.',
+        privacyOperators: 'Hosting, database, email, courier and accounting providers.',
+        privacyRetention: 'Order records for the statutory tax period; marketing until unsubscribe.',
+        privacySecurityContact: 'security@xlmedia.co.za',
+        securityIncidentEscalation: privateEscalation,
+        deliveryChargesInfo: 'Standard courier R80; free delivery over R1500; collection free.',
+        orderProcessingInfo: 'Processed Monday–Friday; dispatched 2–5 working days after verification.',
+      },
+    },
+    actor,
+  );
+
+  const bootstrap = await catalogue.bootstrap();
+  const publicConfig = bootstrap.publicConfig as unknown as Record<string, unknown>;
+  const bootstrapText = JSON.stringify(bootstrap);
+  for (const key of [
+    'popiaInformationOfficerRegistrationReference',
+    'popiaInformationOfficerRegisteredDate',
+    'securityIncidentEscalation',
+  ]) {
+    assert.equal(key in publicConfig, false, `public config leaked ${key}`);
+    assert.equal(bootstrapText.includes(key), false, `public payload leaked key ${key}`);
+  }
+  assert.equal(bootstrapText.includes(privateReference), false);
+  assert.equal(bootstrapText.includes(privateEscalation), false);
+  assert.equal(publicConfig.sellerType, 'sole_proprietor');
+  assert.equal(publicConfig.tradingName, 'XL Media');
+  assert.equal(publicConfig.privacyContact, 'privacy@xlmedia.co.za');
+  assert.equal(
+    publicConfig.orderProcessingInfo,
+    'Processed Monday–Friday; dispatched 2–5 working days after verification.',
+  );
+
+  // The admin-only state still exposes the private fields for editing.
+  const admin = await catalogue.adminState();
+  assert.equal(admin.publicConfig.popiaInformationOfficerRegistrationReference, privateReference);
+  assert.equal(admin.publicConfig.popiaInformationOfficerRegisteredDate, '2026-12-01');
+  assert.equal(admin.publicConfig.securityIncidentEscalation, privateEscalation);
+
+  // Invalid seller types are rejected server-side.
+  await assert.rejects(
+    () =>
+      catalogue.saveSettings(
+        { publicConfig: { sellerType: 'trust' as never } },
+        actor,
+      ),
+    (error: unknown) => error instanceof StoreError && error.status === 400,
+  );
+});
+
+test('legal migration adds missing EFT/payment and complaints pages without overwriting owner edits', async () => {
+  const { catalogue, store } = await fixture();
+  await store.set('legalPages/eft-payment', {
+    id: 'eft-payment',
+    title: 'Owner EFT Terms',
+    subtitle: 'Custom owner wording',
+    content: 'Owner-authored payment terms that must never be overwritten by migration.',
+    lastReviewed: 'Owner reviewed 2026-12-10',
+  });
+  await store.delete('legalPages/complaints');
+  await store.delete('legalPages/paia');
+
+  const migrated = await catalogue.ensureLegalPagesCurrent();
+  const eft = migrated.find((page) => page.id === 'eft-payment');
+  const complaints = migrated.find((page) => page.id === 'complaints');
+  const paia = migrated.find((page) => page.id === 'paia');
+  assert.ok(eft && complaints && paia);
+  assert.equal(eft.title, 'Owner EFT Terms');
+  assert.equal(eft.content, 'Owner-authored payment terms that must never be overwritten by migration.');
+  assert.equal(eft.lastReviewed, 'Owner reviewed 2026-12-10');
+  assert.ok(eft.version && eft.contentHash);
+  assert.match(complaints.content, /editable draft complaints procedure/i);
+  assert.match(complaints.content, /National Consumer Commission/i);
+  assert.match(paia.content, /PAIA/i);
+  assert.ok(complaints.version && complaints.contentHash && complaints.updatedAtIso);
+  assert.ok(paia.version && paia.contentHash && paia.updatedAtIso);
+
+  // Idempotent on a second run; owner edit survives.
+  const again = await catalogue.ensureLegalPagesCurrent();
+  assert.equal(
+    again.find((page) => page.id === 'eft-payment')?.content,
+    'Owner-authored payment terms that must never be overwritten by migration.',
+  );
+  assert.equal(again.find((page) => page.id === 'complaints')?.version, complaints.version);
+});

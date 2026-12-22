@@ -42,6 +42,31 @@ modern browsers on the standard bundle.
   tested in this environment. Complete the owner checklist below on the actual
   phone before relying on it for live orders.
 
+## Latest static/build audit (2026-12-22)
+
+This was a simulated audit, not physical device testing:
+
+- Production build emits `index-legacy-*.js` (~1.47 MB, ~384 kB gzip) plus
+  `polyfills-legacy-*.js`; `dist/index.html` contains `nomodule` and
+  `System.import` legacy loaders alongside the modern module.
+- Post-build CSS scan found no remaining `@layer`, `@property`, `oklch(`,
+  `:where(` or `:is(` tokens. Modern-only `aspect-ratio`, flex `gap` and
+  individual `translate`/`rotate`/`scale` still appear with `@supports`
+  fallbacks or are handled by `src/utils/browserCompat.ts` at runtime.
+- Product, cart, checkout and logo images use `SafeImage`/`StoreLogo`, which
+  default to `loading="lazy"` and `decoding="async"` (the header logo opts into
+  eager loading). The only raw `<img>` is the admin proof-preview modal, which
+  displays an already-fetched blob.
+- Motion is CSS-only (`transition-*`, hover transforms) with a
+  `prefers-reduced-motion` override. The `motion` package is not imported by the
+  app and is not in the runtime bundle.
+- Responsive breakpoints are standard `sm`/`md`/`lg`/`xl`; admin navigation and
+  storefront controls use `min-h-[44px]` touch targets.
+
+Still required: the owner checklist below on the actual Huawei P9 Lite before
+relying on it for live orders. Physical-device results must be recorded
+separately from these build checks.
+
 ## Practical owner test procedure on the Huawei P9 Lite
 
 Do this on the phone you will actually use, over both Wi-Fi and mobile data.

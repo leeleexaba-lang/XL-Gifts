@@ -11,7 +11,9 @@ import {
   Product,
   ProductCost,
   PublicStoreConfig,
+  PublicStoreConfigDto,
   QuoteRequest,
+  SellerType,
   Supplier,
 } from '../../src/types/domain.ts';
 import {
@@ -45,12 +47,87 @@ const PRODUCT_ID_PATTERN = /^[a-zA-Z0-9_-]{1,80}$/;
 export interface StorefrontPayload {
   departments: Department[];
   products: Product[];
-  publicConfig: PublicStoreConfig;
+  publicConfig: PublicStoreConfigDto;
   legalPages: LegalPage[];
   checkoutReadiness: {
     ready: boolean;
     message: string;
   };
+}
+
+const SELLER_TYPES: readonly SellerType[] = ['individual', 'sole_proprietor', 'registered_entity'];
+
+const PUBLIC_CONFIG_KEYS: Array<keyof PublicStoreConfigDto> = [
+  'id',
+  'storeName',
+  'logoText',
+  'logoUrl',
+  'logoLightUrl',
+  'faviconUrl',
+  'tagline',
+  'contactEmail',
+  'whatsappNumber',
+  'operatingArea',
+  'legalEntityType',
+  'legalSellerName',
+  'tradingName',
+  'sellerType',
+  'legalDisclosure',
+  'registrationNumber',
+  'physicalAddress',
+  'legalServiceAddress',
+  'collectionAddress',
+  'courierReturnsAddress',
+  'businessPhone',
+  'websiteUrl',
+  'supportHours',
+  'supportResponseTime',
+  'deliveryTimeframe',
+  'returnsPolicySummary',
+  'accreditationDetails',
+  'popiaInformationOfficerName',
+  'popiaInformationOfficerPosition',
+  'popiaInformationOfficerEmail',
+  'popiaInformationOfficerPhone',
+  'popiaInformationOfficerRegistrationStatus',
+  'informationRegulatorContact',
+  'privacyContact',
+  'privacyRequestMethod',
+  'privacyDataCategories',
+  'privacyProcessingPurposes',
+  'privacyOperators',
+  'privacyRetention',
+  'privacySecurityContact',
+  'deliveryPolicySummary',
+  'deliveryChargesInfo',
+  'orderProcessingInfo',
+  'standardDeliveryFee',
+  'freeDeliveryThreshold',
+  'collectionEnabled',
+  'collectionLocation',
+  'collectionInstructions',
+  'defaultDepositPercentage',
+  'currency',
+  'vatRegistered',
+  'vatRate',
+  'vatNumber',
+  'socialInstagram',
+  'socialFacebook',
+  'socialTikTok',
+  'announcementBanner',
+];
+
+/**
+ * Explicit public allowlist. Private compliance fields (Information Officer
+ * registration reference/date and security incident escalation) are never
+ * returned from storefront endpoints.
+ */
+export function toPublicStoreConfig(config: PublicStoreConfig): PublicStoreConfigDto {
+  const out: Record<string, unknown> = {};
+  for (const key of PUBLIC_CONFIG_KEYS) {
+    if (config[key] !== undefined) out[key] = config[key];
+  }
+  return out as unknown as PublicStoreConfigDto;
 }
 
 export interface NewsletterSubscriberSummary {
@@ -241,7 +318,8 @@ export class CatalogueService {
    * Idempotent, non-destructive legal-page migration:
    * - Upgrades only pages still carrying the untouched legacy placeholder
    *   marker "Update before launch" to the current v2 templates.
-   * - Adds the new PAIA page when it is missing.
+   * - Adds missing PAIA, EFT & Payment and Complaints pages without
+   *   overwriting any existing owner-edited or owner-deleted pages.
    * - Never overwrites pages the owner has edited.
    * - Adds deterministic version/contentHash metadata for policy snapshots.
    */
@@ -286,14 +364,15 @@ export class CatalogueService {
       }
     }
 
-    // Add the new PAIA page (or any default page on a brand-new store) when
-    // it does not exist. Existing owner-edited or owner-deleted pages are
-    // otherwise left alone.
-    const paiaDefault = defaultsById.get('paia');
-    if (paiaDefault && !existingById.has('paia')) {
-      const enriched = withLegalMetadata({ ...paiaDefault, updatedAtIso: nowIso }, nowIso);
-      writes.push(['legalPages/paia', cleanData(enriched)]);
-      existingById.set('paia', enriched);
+    // Add newly introduced default pages when they do not exist. Existing
+    // owner-edited or owner-deleted pages are otherwise left alone.
+    for (const pageId of ['paia', 'eft-payment', 'complaints'] as const) {
+      const pageDefault = defaultsById.get(pageId);
+      if (pageDefault && !existingById.has(pageId)) {
+        const enriched = withLegalMetadata({ ...pageDefault, updatedAtIso: nowIso }, nowIso);
+        writes.push([`legalPages/${pageId}`, cleanData(enriched)]);
+        existingById.set(pageId, enriched);
+      }
     }
 
     for (const [docPath, data] of writes) {
@@ -321,12 +400,12 @@ export class CatalogueService {
 
     const publicConfig = merge(DEFAULT_PUBLIC_CONFIG, publicConfigRaw);
     const bankingConfig = merge(DEFAULT_BANKING_CONFIG, bankingRaw);
-    const readiness = getCheckoutReadiness(publicConfig, bankingConfig);
+    const readiness = getCheckoutReadiness(publicConfig, bankingConfig, legalPages);
 
     return {
       departments: departments.filter((dept) => dept.active).sort(bySortOrder),
       products: products.filter((product) => isProductVisibleOnStorefront(product)),
-      publicConfig,
+      publicConfig: toPublicStoreConfig(publicConfig),
       legalPages,
       // Public response exposes only the readiness state and a generic
       // customer message — never banking details or internal configuration.
@@ -334,7 +413,7 @@ export class CatalogueService {
         ready: readiness.ready,
         message: readiness.ready
           ? 'Checkout is available.'
-          : 'Online checkout is temporarily unavailable while the store owner verifies mandatory seller, contact and banking details. Please contact us directly to place an order.',
+          : 'Online checkout is temporarily unavailable while the store owner verifies mandatory seller, contact, banking and policy details. Please contact us directly to place an order.',
       },
     };
   }
@@ -779,6 +858,7 @@ export class CatalogueService {
       ['operatingArea', 200],
       ['legalEntityType', 160],
       ['legalSellerName', 160],
+      ['tradingName', 160],
       ['legalDisclosure', 4000],
       ['registrationNumber', 200],
       ['physicalAddress', 600],
@@ -793,10 +873,24 @@ export class CatalogueService {
       ['returnsPolicySummary', 3000],
       ['accreditationDetails', 1500],
       ['popiaInformationOfficerName', 160],
+      ['popiaInformationOfficerPosition', 160],
       ['popiaInformationOfficerEmail', 220],
       ['popiaInformationOfficerPhone', 80],
+      ['popiaInformationOfficerRegistrationStatus', 300],
+      ['popiaInformationOfficerRegistrationReference', 200],
+      ['popiaInformationOfficerRegisteredDate', 80],
       ['informationRegulatorContact', 1500],
+      ['privacyContact', 240],
+      ['privacyRequestMethod', 1500],
+      ['privacyDataCategories', 3000],
+      ['privacyProcessingPurposes', 3000],
+      ['privacyOperators', 2000],
+      ['privacyRetention', 2000],
+      ['privacySecurityContact', 240],
+      ['securityIncidentEscalation', 2000],
       ['deliveryPolicySummary', 1500],
+      ['deliveryChargesInfo', 2000],
+      ['orderProcessingInfo', 2000],
       ['collectionLocation', 400],
       ['collectionInstructions', 1500],
       ['vatNumber', 80],
@@ -825,6 +919,13 @@ export class CatalogueService {
         if (!Number.isFinite(num)) throw new StoreError(400, `Invalid numeric setting for ${String(key)}.`);
         (nextPublic as unknown as Record<string, unknown>)[key] = Math.min(max, Math.max(min, num));
       }
+    }
+    if ('sellerType' in rawPublic) {
+      const sellerType = cleanString(rawPublic.sellerType, 40) as SellerType;
+      if (!SELLER_TYPES.includes(sellerType)) {
+        throw new StoreError(400, 'Seller type must be individual, sole_proprietor or registered_entity.');
+      }
+      nextPublic.sellerType = sellerType;
     }
     if ('collectionEnabled' in rawPublic) {
       nextPublic.collectionEnabled = rawPublic.collectionEnabled === true;

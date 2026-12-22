@@ -15,10 +15,12 @@ optional but recommended for proof/product uploads in production.
 
 - Client writes are denied everywhere.
 - Public reads are limited to catalogue data (`departments`, `products`,
-  `storeConfig/public`, `storeConfig/banking`, `legalPages`) as needed by the
-  storefront.
-- Orders, proofs, payments, lookups, suppliers and costs are server-only and
-  read/written with the Admin SDK, which bypasses rules.
+  `legalPages`) as needed by the storefront. All `storeConfig` documents are
+  server-only; the browser receives a sanitised public DTO from
+  `GET /api/store/bootstrap`, never the raw config or banking document.
+- Orders, proofs, payments, lookups, suppliers, costs, `backupRuns` and
+  `backupArchives` are server-only and read/written with the Admin SDK, which
+  bypasses rules.
 
 ## Administrator access
 
@@ -66,7 +68,7 @@ npm run test:rules     # requires Java 21+
 ```
 
 `npm test` runs the rules suite only when an emulator is available; otherwise it
-skips those 8 tests.
+skips those tests. Do not report skipped emulator tests as passed.
 
 ## Local data migration
 

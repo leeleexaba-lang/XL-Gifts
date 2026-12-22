@@ -36,9 +36,14 @@ import {
   productsToInventoryCsv,
   validatePersonalisation,
 } from '../../src/utils/commerce.ts';
-import { generateTrackingCodeServer } from '../security.ts';
-import { getCheckoutReadiness, CHECKOUT_UNAVAILABLE_MESSAGE } from '../../src/utils/readiness.ts';
+import { generateTrackingCodeServer, sanitizeDisplayFilename } from '../security.ts';
+import {
+  CHECKOUT_UNAVAILABLE_MESSAGE,
+  REQUIRED_LEGAL_PAGE_IDS,
+  getCheckoutReadiness,
+} from '../../src/utils/readiness.ts';
 import { buildAcceptedPolicySnapshot, ORDER_POLICY_PAGE_IDS } from '../legalUtils.ts';
+import { logEvent } from '../logger.ts';
 
 const ORDER_COUNTER_PATH = 'counters/orders';
 const MAX_ORDER_SEQUENCE = 999_999;
@@ -120,6 +125,10 @@ function numberOrZero(value: unknown): number {
   return Number.isFinite(num) ? num : 0;
 }
 
+function sanitizeProofName(value: unknown): string {
+  return sanitizeDisplayFilename(String(value ?? 'proof-document'));
+}
+
 function sortByIso<T extends { createdAtIso?: string; uploadedAtIso?: string }>(rows: T[]): T[] {
   return [...rows].sort((a, b) =>
     (a.createdAtIso ?? a.uploadedAtIso ?? '').localeCompare(b.createdAtIso ?? b.uploadedAtIso ?? ''),
@@ -142,63 +151,127 @@ export function toPublicProof(proof: OrderProof): PublicOrderProof {
   return {
     id: String(proof.id ?? ''),
     fileName: String(proof.fileName ?? ''),
-    ...(proof.mimeType ? { mimeType: proof.mimeType } : {}),
-    ...(typeof proof.sizeBytes === 'number' ? { sizeBytes: proof.sizeBytes } : {}),
+    ...(proof.mimeType === 'image/png' || proof.mimeType === 'image/jpeg' || proof.mimeType === 'application/pdf'
+      ? { mimeType: proof.mimeType }
+      : {}),
+    ...(typeof proof.sizeBytes === 'number' && Number.isFinite(proof.sizeBytes)
+      ? { sizeBytes: proof.sizeBytes }
+      : {}),
     kind: String(proof.kind ?? 'deposit'),
-    ...(proof.note ? { note: proof.note } : {}),
+    ...(typeof proof.note === 'string' && proof.note ? { note: proof.note } : {}),
     uploadedAtIso: asIso(proof.uploadedAtIso),
+  };
+}
+
+/** Explicit customer-safe allowlist for an order line item. */
+export function toPublicOrderItem(item: Partial<OrderItemSummary>): OrderItemSummary {
+  const personalisation: Record<string, string> = {};
+  if (item.personalisation && typeof item.personalisation === 'object') {
+    for (const [key, value] of Object.entries(item.personalisation)) {
+      if (typeof value === 'string') personalisation[key] = value;
+    }
+  }
+  return {
+    productId: String(item.productId ?? ''),
+    sku: String(item.sku ?? ''),
+    name: String(item.name ?? ''),
+    image: String(item.image ?? ''),
+    unitPrice: numberOrZero(item.unitPrice),
+    quantity: numberOrZero(item.quantity),
+    lineTotal: numberOrZero(item.lineTotal),
+    lineDeposit: numberOrZero(item.lineDeposit),
+    depositPercentageApplied: numberOrZero(item.depositPercentageApplied),
+    orderMode: item.orderMode === 'personalised_preorder' || item.orderMode === 'standard' || item.orderMode === 'custom_quote'
+      ? item.orderMode
+      : 'standard',
+    ...(typeof item.selectedColour === 'string' && item.selectedColour
+      ? { selectedColour: item.selectedColour }
+      : {}),
+    ...(typeof item.selectedSize === 'string' && item.selectedSize
+      ? { selectedSize: item.selectedSize }
+      : {}),
+    personalisation,
+    leadTimeLabel: String(item.leadTimeLabel ?? ''),
+  };
+}
+
+/** Explicit allowlist for policy snapshots accepted at checkout. */
+export function toPublicAcceptedPolicy(policy: Partial<AcceptedPolicySnapshot>): AcceptedPolicySnapshot {
+  return {
+    pageId: String(policy.pageId ?? ''),
+    title: String(policy.title ?? ''),
+    version: String(policy.version ?? ''),
+    contentHash: String(policy.contentHash ?? ''),
+    acceptedAtIso: asIso(policy.acceptedAtIso),
   };
 }
 
 /**
  * Strips internal/supplier/audit fields from an order before it is returned to
- * the customer who placed it. Never expose supplier costs, internal notes,
- * actual delivery costs, supplier tracking, lookup/tracking hashes,
- * idempotency keys, audit logs or payment confirmation internals.
+ * the customer who placed it. This is an explicit allowlist — new internal
+ * fields added to OrderRecord are never leaked automatically. Never exposes
+ * supplier costs, internal notes, actual delivery costs, supplier tracking,
+ * lookup/tracking hashes, idempotency keys, raw audit logs or payment
+ * confirmation internals.
  */
 export function toCustomerOrder(
   order: OrderRecord,
   fallbackBanking?: BankingConfig | OrderBankingSnapshot,
 ): CustomerOrder {
-  const {
-    lookupHash: _lookupHash,
-    trackingCodeHash: _trackingCodeHash,
-    idempotencyKey: _idempotencyKey,
-    supplierCost: _supplierCost,
-    actualDeliveryCost: _actualDeliveryCost,
-    internalNotes: _internalNotes,
-    supplierTracking: _supplierTracking,
-    auditLogs: _auditLogs,
-    payments: _payments,
-    proofs,
-    bankingSnapshot,
-    acceptedPolicies,
-    ...rest
-  } = order;
-
   return {
-    ...rest,
-    proofs: (proofs ?? []).map(toPublicProof),
+    id: String(order.id ?? ''),
+    orderNumber: String(order.orderNumber ?? ''),
+    status: order.status,
+    customerName: String(order.customerName ?? ''),
+    customerEmail: String(order.customerEmail ?? ''),
+    customerPhone: String(order.customerPhone ?? ''),
+    fulfillmentMethod: order.fulfillmentMethod,
+    deliveryAddress: order.deliveryAddress || undefined,
+    deliverySuburb: order.deliverySuburb || undefined,
+    deliveryCity: order.deliveryCity || undefined,
+    deliveryPostalCode: order.deliveryPostalCode || undefined,
+    deliveryInstructions: order.deliveryInstructions || undefined,
+    items: (order.items ?? []).map(toPublicOrderItem),
+    subtotal: numberOrZero(order.subtotal),
+    deliveryFee: numberOrZero(order.deliveryFee),
+    total: numberOrZero(order.total),
+    depositRequired: numberOrZero(order.depositRequired),
+    amountPaid: numberOrZero(order.amountPaid),
+    balanceRemaining: numberOrZero(order.balanceRemaining),
+    paymentMethod: String(order.paymentMethod ?? 'eft'),
+    paymentVerified: order.paymentVerified === true,
+    termsAccepted: order.termsAccepted === true,
+    personalisationPolicyAccepted: order.personalisationPolicyAccepted === true,
+    refundedAmount: numberOrZero(order.refundedAmount),
+    estimatedCompletion: order.estimatedCompletion || undefined,
+    publicNote: order.publicNote || undefined,
+    balanceRequestedAt: order.balanceRequestedAt || undefined,
+    isSample: order.isSample === true,
     bankingSnapshot:
-      bankingSnapshot ??
+      order.bankingSnapshot ??
       (fallbackBanking ? toBankingSnapshot(fallbackBanking) : toBankingSnapshot(DEFAULT_BANKING_CONFIG)),
-    acceptedPolicies: acceptedPolicies ?? [],
+    acceptedPolicies: (order.acceptedPolicies ?? []).map(toPublicAcceptedPolicy),
+    policyAcceptedAtIso: order.policyAcceptedAtIso || undefined,
+    createdAtIso: asIso(order.createdAtIso),
+    updatedAtIso: asIso(order.updatedAtIso),
+    proofs: (order.proofs ?? []).map(toPublicProof),
   };
 }
 
+/** Explicit customer-safe allowlist for the stored tracking lookup document. */
 export function buildLookupRecord(order: OrderRecord) {
   return {
-    orderId: order.id,
-    orderNumber: order.orderNumber,
-    maskedEmail: maskEmail(order.customerEmail),
+    orderId: String(order.id ?? ''),
+    orderNumber: String(order.orderNumber ?? ''),
+    maskedEmail: maskEmail(String(order.customerEmail ?? '')),
     status: order.status,
-    items: order.items,
-    subtotal: order.subtotal,
-    deliveryFee: order.deliveryFee,
-    total: order.total,
-    depositRequired: order.depositRequired,
-    amountPaid: order.amountPaid,
-    balanceRemaining: order.balanceRemaining,
+    items: (order.items ?? []).map(toPublicOrderItem),
+    subtotal: numberOrZero(order.subtotal),
+    deliveryFee: numberOrZero(order.deliveryFee),
+    total: numberOrZero(order.total),
+    depositRequired: numberOrZero(order.depositRequired),
+    amountPaid: numberOrZero(order.amountPaid),
+    balanceRemaining: numberOrZero(order.balanceRemaining),
     fulfillmentMethod: order.fulfillmentMethod,
     deliveryCity: order.deliveryCity || undefined,
     estimatedCompletion: order.estimatedCompletion || undefined,
@@ -207,8 +280,50 @@ export function buildLookupRecord(order: OrderRecord) {
     proofCount: Array.isArray(order.proofs)
       ? order.proofs.length
       : numberOrZero((order as unknown as Record<string, unknown>).proofCount),
-    orderDateIso: order.createdAtIso,
-    updatedAtIso: order.updatedAtIso,
+    orderDateIso: asIso(order.createdAtIso),
+    updatedAtIso: asIso(order.updatedAtIso),
+  };
+}
+
+/**
+ * Rebuilds a tracking response from the stored lookup using an explicit
+ * allowlist so legacy/extra fields can never be returned to a customer.
+ */
+export function sanitiseStoredLookup(
+  raw: Record<string, unknown> | null | undefined,
+): ReturnType<typeof buildLookupRecord> | null {
+  if (!raw) return null;
+  const itemsRaw = Array.isArray(raw.items) ? raw.items : [];
+  const items = itemsRaw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    .map((entry) => toPublicOrderItem(entry as Partial<OrderItemSummary>));
+  const status = raw.status as OrderRecord['status'];
+  return {
+    orderId: String(raw.orderId ?? ''),
+    orderNumber: String(raw.orderNumber ?? ''),
+    maskedEmail: String(raw.maskedEmail ?? ''),
+    status,
+    items,
+    subtotal: numberOrZero(raw.subtotal),
+    deliveryFee: numberOrZero(raw.deliveryFee),
+    total: numberOrZero(raw.total),
+    depositRequired: numberOrZero(raw.depositRequired),
+    amountPaid: numberOrZero(raw.amountPaid),
+    balanceRemaining: numberOrZero(raw.balanceRemaining),
+    fulfillmentMethod: raw.fulfillmentMethod === 'collection' ? 'collection' : 'delivery',
+    deliveryCity: typeof raw.deliveryCity === 'string' && raw.deliveryCity ? raw.deliveryCity : undefined,
+    estimatedCompletion:
+      typeof raw.estimatedCompletion === 'string' && raw.estimatedCompletion
+        ? raw.estimatedCompletion
+        : undefined,
+    publicNote: typeof raw.publicNote === 'string' && raw.publicNote ? raw.publicNote : undefined,
+    balanceRequestedAt:
+      typeof raw.balanceRequestedAt === 'string' && raw.balanceRequestedAt
+        ? raw.balanceRequestedAt
+        : undefined,
+    proofCount: numberOrZero(raw.proofCount),
+    orderDateIso: asIso(raw.orderDateIso),
+    updatedAtIso: asIso(raw.updatedAtIso),
   };
 }
 
@@ -217,8 +332,37 @@ export interface RepairSuccess {
   lookup: ReturnType<typeof buildLookupRecord>;
 }
 
+export interface OrderServiceOptions {
+  /** Authoritative backend selected at startup; used only to gate safe test mode. */
+  backend?: 'firestore' | 'local';
+}
+
 export class OrderService {
-  constructor(private readonly store: DocumentStore) {}
+  private readonly backend?: 'firestore' | 'local';
+
+  constructor(
+    private readonly store: DocumentStore,
+    options: OrderServiceOptions = {},
+  ) {
+    this.backend = options.backend;
+  }
+
+  /**
+   * Safe development/test checkout bypass. It can only activate when ALL of
+   * the following are true: not production, local JSON store, explicit
+   * CHECKOUT_TEST_MODE=true and the service known to be on the local backend.
+   * Production and Firestore always ignore it. Orders created through the
+   * bypass are permanently marked isSample: true.
+   */
+  private isCheckoutTestModeAllowed(): boolean {
+    const backend = this.backend ?? (process.env.STORE_BACKEND === 'local' ? 'local' : undefined);
+    return (
+      process.env.NODE_ENV !== 'production' &&
+      process.env.STORE_BACKEND === 'local' &&
+      process.env.CHECKOUT_TEST_MODE === 'true' &&
+      backend === 'local'
+    );
+  }
 
   private async readPublicConfig(tx?: { get(path: string): Promise<Record<string, unknown> | null> }): Promise<PublicStoreConfig> {
     const stored = tx
@@ -278,10 +422,29 @@ export class OrderService {
 
       const publicConfig = await this.readPublicConfig(tx);
       const bankingConfig = await this.readBankingConfig(tx);
+      const readinessPages: LegalPage[] = [];
+      for (const pageId of REQUIRED_LEGAL_PAGE_IDS) {
+        const storedPage = await tx.get(`legalPages/${pageId}`);
+        if (storedPage) readinessPages.push(storedPage as unknown as LegalPage);
+      }
 
-      const readiness = getCheckoutReadiness(publicConfig, bankingConfig);
+      const readiness = getCheckoutReadiness(publicConfig, bankingConfig, readinessPages);
+      let sampleOrder = false;
       if (!readiness.ready) {
-        throw new StoreError(503, CHECKOUT_UNAVAILABLE_MESSAGE);
+        if (this.isCheckoutTestModeAllowed()) {
+          sampleOrder = true;
+          logEvent('warning', 'checkout.test_mode_bypass', {
+            issueCount: readiness.issues.length,
+            sampleOrder: true,
+          });
+        } else {
+          logEvent('warning', 'checkout.blocked', {
+            reason: 'configuration_not_ready',
+            issueCount: readiness.issues.length,
+            issues: readiness.issues.map((issue) => issue.replace(/[^A-Za-z0-9 &/()-]/g, '').slice(0, 80)),
+          });
+          throw new StoreError(503, CHECKOUT_UNAVAILABLE_MESSAGE);
+        }
       }
 
       const fulfillmentMethod: FulfillmentMethod =
@@ -445,7 +608,7 @@ export class OrderService {
           : 'Estimated 2–5 working days after payment verification',
         internalNotes: '',
         publicNote: '',
-        isSample: false,
+        isSample: sampleOrder,
         bankingSnapshot: toBankingSnapshot(bankingConfig),
         acceptedPolicies,
         policyAcceptedAtIso: nowIso,
@@ -579,7 +742,7 @@ export class OrderService {
     const storedSnapshot = orderRaw?.bankingSnapshot as OrderBankingSnapshot | undefined;
 
     return {
-      lookup: lookup as unknown as ReturnType<typeof buildLookupRecord>,
+      lookup: sanitiseStoredLookup(lookup)!,
       proofs: sortByIso(
         proofSnapshots.map((entry) => toPublicProof(entry.data as unknown as OrderProof)),
       ),
@@ -593,6 +756,98 @@ export class OrderService {
 
   async getUploadMeta(fileId: string): Promise<Record<string, unknown> | null> {
     return this.store.get(`uploads/${fileId}`);
+  }
+
+  /**
+   * Validates that a proof file belongs to the requested order before an admin
+   * is allowed to stream it. Supports explicit (orderId, proofId) lookup for
+   * POST downloads and legacy fileId lookup for authenticated GET compatibility.
+   */
+  async resolveProofDownload(input: {
+    orderId?: string;
+    proofId?: string;
+    fileId?: string;
+  }): Promise<{
+    orderId: string;
+    proofId: string;
+    fileId: string;
+    fileName: string;
+    mimeType: 'image/png' | 'image/jpeg' | 'application/pdf';
+  }> {
+    const safeFileId = (value: unknown): string => {
+      const fileId = String(value ?? '');
+      if (!/^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|pdf)$/.test(fileId)) {
+        throw new StoreError(404, 'Proof document not found.');
+      }
+      return fileId;
+    };
+    const safeMime = (value: unknown): 'image/png' | 'image/jpeg' | 'application/pdf' => {
+      const mime = String(value ?? '');
+      if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'application/pdf') return mime;
+      throw new StoreError(404, 'Proof document not found.');
+    };
+
+    let resolvedOrderId = String(input.orderId ?? '').trim();
+    let resolvedProofId = String(input.proofId ?? '').trim();
+    let resolvedFileId = input.fileId ? safeFileId(input.fileId) : '';
+
+    if (resolvedOrderId && resolvedProofId) {
+      const orderRaw = await this.store.get(`orders/${resolvedOrderId}`);
+      if (!orderRaw) throw new StoreError(404, 'Proof document not found.');
+      const proofRaw = await this.store.get(
+        `orders/${resolvedOrderId}/proofs/${resolvedProofId}`,
+      );
+      if (!proofRaw) throw new StoreError(404, 'Proof document not found.');
+      const proof = proofRaw as unknown as OrderProof;
+      if (String(proof.orderId ?? '') !== resolvedOrderId || !proof.fileId) {
+        throw new StoreError(404, 'Proof document not found.');
+      }
+      resolvedFileId = safeFileId(proof.fileId);
+      const meta = await this.getUploadMeta(resolvedFileId);
+      if (
+        !meta ||
+        String(meta.orderId ?? '') !== resolvedOrderId ||
+        String(meta.fileId ?? '') !== resolvedFileId
+      ) {
+        throw new StoreError(404, 'Proof document not found.');
+      }
+      return {
+        orderId: resolvedOrderId,
+        proofId: resolvedProofId,
+        fileId: resolvedFileId,
+        fileName: sanitizeProofName(proof.fileName || meta.fileName || resolvedFileId),
+        mimeType: safeMime(proof.mimeType ?? meta.mimeType),
+      };
+    }
+
+    if (resolvedFileId) {
+      const meta = await this.getUploadMeta(resolvedFileId);
+      if (!meta) throw new StoreError(404, 'Proof document not found.');
+      resolvedOrderId = String(meta.orderId ?? '').trim();
+      if (!resolvedOrderId) throw new StoreError(404, 'Proof document not found.');
+      const orderRaw = await this.store.get(`orders/${resolvedOrderId}`);
+      if (!orderRaw) throw new StoreError(404, 'Proof document not found.');
+      const proofSnapshots = await this.store.list(`orders/${resolvedOrderId}/proofs`, {
+        limit: 200,
+      });
+      const matched = proofSnapshots.find(
+        (entry) => String((entry.data as Record<string, unknown>).fileId ?? '') === resolvedFileId,
+      );
+      if (!matched) throw new StoreError(404, 'Proof document not found.');
+      const proof = matched.data as unknown as OrderProof;
+      if (String(proof.orderId ?? '') !== resolvedOrderId) {
+        throw new StoreError(404, 'Proof document not found.');
+      }
+      return {
+        orderId: resolvedOrderId,
+        proofId: String(proof.id ?? matched.id),
+        fileId: resolvedFileId,
+        fileName: sanitizeProofName(proof.fileName || meta.fileName || resolvedFileId),
+        mimeType: safeMime(proof.mimeType ?? meta.mimeType),
+      };
+    }
+
+    throw new StoreError(400, 'Order and proof references are required.');
   }
 
   /**

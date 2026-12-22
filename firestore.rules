@@ -8,8 +8,12 @@ rules_version = '2';
 // and writes with the Admin SDK, bypassing these rules entirely.
 //
 // Therefore all client writes are denied. Only the public storefront catalogue
-// is readable without authentication; orders, lookups, counters, idempotency
-// records, uploads, customers, supplier costs and audit logs are private.
+// and legal pages are readable without authentication; ALL store configuration
+// (including storeConfig/public which contains private compliance fields),
+// banking details, orders, lookups, counters, idempotency records, uploads,
+// customers, supplier costs, audit logs and private backup archives/runs are
+// server-only. Public store settings are delivered through the API's explicit
+// allowlisted DTO.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -36,17 +40,17 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Only non-sensitive public storefront settings are client-readable.
-    // Banking details, integrations and all other store configuration are
-    // server-only and delivered to customers through authenticated order APIs.
-    match /storeConfig/{configId} {
-      allow read: if configId == 'public';
-      allow write: if false;
-    }
-
     // ---------------------------------------------------------------------
     // Private data — server-only
     // ---------------------------------------------------------------------
+
+    // All store configuration is server-only. Even `storeConfig/public`
+    // contains private compliance/registration references and incident
+    // escalation procedures that must never reach the browser directly.
+    match /storeConfig/{configId} {
+      allow read, write: if false;
+    }
+
     match /orders/{orderId} {
       allow read, write: if false;
     }
@@ -88,6 +92,20 @@ service cloud.firestore {
     }
 
     match /uploadBlobs/{blobId}/{subcollection}/{docId} {
+      allow read, write: if false;
+    }
+
+    // Private encrypted backup archives and run history. Only the Express
+    // server (authenticated admin API) may read or write these collections.
+    match /backupRuns/{runId} {
+      allow read, write: if false;
+    }
+
+    match /backupArchives/{archiveId} {
+      allow read, write: if false;
+    }
+
+    match /backupArchives/{archiveId}/chunks/{chunkId} {
       allow read, write: if false;
     }
 

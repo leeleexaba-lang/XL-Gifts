@@ -1,6 +1,7 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { adminAllowlist, isProduction } from './config.ts';
 import { firebaseAdminError, getAdminAuth } from './firebaseAdmin.ts';
+import { logErrorDetail, logEvent } from './logger.ts';
 
 export interface AdminClaims {
   uid: string;
@@ -99,6 +100,9 @@ export function createAdminAuth(
 
   async function resolve(req: Request): Promise<AdminDecision> {
     if (!configured) {
+      logEvent('error', 'security.admin_auth_unavailable', {
+        reason: 'firebase_admin_not_configured',
+      });
       return {
         ok: false,
         status: 503,
@@ -110,6 +114,10 @@ export function createAdminAuth(
 
     const token = getBearerToken(req);
     if (!token) {
+      logEvent('warning', 'security.auth_failed', {
+        reason: 'missing_bearer_token',
+        method: req.method,
+      });
       return { ok: false, status: 401, error: 'Administrator authentication required.' };
     }
 
@@ -117,6 +125,10 @@ export function createAdminAuth(
     try {
       claims = await verifyIdToken(token);
     } catch {
+      logEvent('warning', 'security.auth_failed', {
+        reason: 'invalid_or_expired_token',
+        method: req.method,
+      });
       return {
         ok: false,
         status: 401,
@@ -133,7 +145,23 @@ export function createAdminAuth(
       }
     }
 
-    return evaluateAdminClaims(claims, allowlist, hasAdminDocument);
+    const decision = evaluateAdminClaims(claims, allowlist, hasAdminDocument);
+    if (!decision.ok) {
+      const reason =
+        decision.status === 403
+          ? !claims.email
+            ? 'missing_email'
+            : claims.email_verified !== true
+              ? 'unverified_email'
+              : 'not_allowlisted'
+          : 'unauthorised';
+      logEvent('warning', 'security.auth_denied', {
+        reason,
+        statusCode: decision.status,
+        method: req.method,
+      });
+    }
+    return decision;
   }
 
   const requireAdmin: RequestHandler = (req, res, next) => {
@@ -150,7 +178,8 @@ export function createAdminAuth(
           decision.principal.uid;
         next();
       } catch (error) {
-        if (isProduction) console.error('[admin-auth] unexpected failure', error);
+        logEvent('error', 'security.admin_auth_error', logErrorDetail(error));
+        if (isProduction) console.error('[admin-auth] unexpected failure');
         res.status(500).json({ error: 'Administrator authorisation failed.' });
       }
     })();

@@ -32,6 +32,8 @@ export const DEFAULT_PUBLIC_CONFIG: PublicStoreConfig = {
   operatingArea: 'Johannesburg, Sandton & Greater Gauteng, South Africa',
   legalEntityType: 'Sole Proprietorship (Unincorporated Trading Identity)',
   legalSellerName: '[Configure Proprietor Legal Name in Admin]',
+  tradingName: 'XL Media',
+  sellerType: 'sole_proprietor',
   legalDisclosure:
     'XL Media currently operates as a trading name of an unincorporated sole proprietorship based in Gauteng, South Africa. Update this disclosure inside Admin → Settings if and when formal CIPC registration is completed.',
   registrationNumber: 'Not applicable — Sole Proprietorship (Update in Admin if registered)',
@@ -41,20 +43,35 @@ export const DEFAULT_PUBLIC_CONFIG: PublicStoreConfig = {
   courierReturnsAddress: '',
   businessPhone: '',
   websiteUrl: '',
-  supportHours: '',
-  supportResponseTime: '',
+  supportHours: '[Configure Support Hours in Admin]',
+  supportResponseTime: '[Configure Support Response Time in Admin]',
   deliveryTimeframe:
     'In-stock Gauteng orders are typically dispatched 2–5 working days after payment verification. Personalised and made-to-order items typically require 7–14 working days after deposit verification, plus courier transit time. Product pages show item-specific lead times. These are good-faith estimates: if we cannot deliver on time we will notify you and offer a revised date, alternative or refund where required by law.',
   returnsPolicySummary:
     'Defective or incorrect items are covered by the Consumer Protection Act rights (including sections 55–56). Personalised items are subject to the limits explained in our Returns & Refunds Policy. Nothing in our policies removes rights you cannot lawfully waive.',
   accreditationDetails: 'No industry accreditation or self-regulatory scheme membership is claimed unless stated here by the owner.',
   popiaInformationOfficerName: '',
+  popiaInformationOfficerPosition: '[Configure Information Officer Position in Admin]',
   popiaInformationOfficerEmail: '',
   popiaInformationOfficerPhone: '',
+  popiaInformationOfficerRegistrationStatus:
+    '[Configure Information Officer Registration Status — do not claim registered unless confirmed]',
+  popiaInformationOfficerRegistrationReference: '',
+  popiaInformationOfficerRegisteredDate: '',
   informationRegulatorContact:
     'Information Regulator (South Africa) — see https://inforeg.org.za for current contact and complaint details.',
+  privacyContact: '',
+  privacyRequestMethod: '[Configure how data subjects submit privacy requests in Admin]',
+  privacyDataCategories: '[Configure personal information categories in Admin]',
+  privacyProcessingPurposes: '[Configure personal information processing purposes in Admin]',
+  privacyOperators: '[Configure operators / processors in Admin]',
+  privacyRetention: '[Configure data retention periods in Admin]',
+  privacySecurityContact: '[Configure privacy security contact in Admin]',
+  securityIncidentEscalation: '[Configure security incident escalation procedure in Admin]',
   deliveryPolicySummary:
     'Courier delivery across Johannesburg, Sandton, and Greater Gauteng. National South African delivery options available by arrangement.',
+  deliveryChargesInfo: '[Configure delivery charges and calculation in Admin]',
+  orderProcessingInfo: '[Configure order processing and dispatch information in Admin]',
   standardDeliveryFee: 95,
   freeDeliveryThreshold: 1500,
   collectionEnabled: true,
@@ -1087,6 +1104,55 @@ A requester dissatisfied with a decision may lodge an internal appeal or applica
 
 9. AVAILABILITY OF THE MANUAL
 This manual is published on the XL Media website and is available for download as a text document from the PAIA page. A copy may also be requested from the Information Officer. The owner must review and update this manual as required by PAIA and the Information Regulator's guidance.`,
+  },
+  {
+    id: 'eft-payment',
+    title: 'EFT & Payment Information',
+    subtitle: 'Electronic payment disclosures, deposits, verification, security and refunds.',
+    lastReviewed: 'Draft template — owner, banking and legal review required',
+    content: `IMPORTANT: This is an editable draft payment policy template for a South African online store using manual EFT. It must be reviewed by the owner and a qualified South African legal practitioner before launch. Nothing in this draft removes rights you cannot lawfully waive under the Consumer Protection Act 68 of 2008 (CPA), the Electronic Communications and Transactions Act 25 of 2002 (ECTA) or any other applicable law.
+
+1. PAYMENT METHOD AND DISCLOSURES (ECTA SECTIONS 43–46)
+The website identifies the seller, physical business address, legal service address, contact details and payment process in the live disclosure panel. The active payment method is electronic funds transfer (EFT) into the bank account displayed in Admin → Settings and captured on each order confirmation. Payment instructions, the amount due and the order reference are presented before the customer commits to the transaction. A customer may withdraw from an electronic transaction where a right of cooling-off applies under ECTA section 44 and the CPA, subject to the lawful exceptions and conditions in those laws; the Returns & Refunds Policy explains how to exercise those rights.
+
+2. DEPOSITS AND BALANCES
+Personalised, made-to-order and pre-order items show the required deposit (default 50%) on the product page and at checkout. The deposit forms part of the purchase price. The remaining balance is due when notified and must be verified before dispatch or collection unless another written arrangement is agreed. A deposit is not automatically forfeited; cancellation, refund, set-off or reasonable administration charges are handled under the Terms & Conditions, Returns & Refunds Policy and applicable law.
+
+3. HOW PAYMENT IS VERIFIED
+Use your exact order number (for example XL-000001) as the EFT reference. After paying, upload proof of payment on your order confirmation or tracking page. Uploading proof does not by itself confirm payment: an order moves to a verification status and a person authorised by the store owner checks that cleared funds have reflected in the store's bank account. Only the store owner or an authorised administrator can mark a payment as confirmed. Always use the banking snapshot shown on your own order confirmation and verify any change directly with the store using the published contact details before paying.
+
+4. FAILED, LATE OR INCORRECT PAYMENTS
+If a payment is unpaid, late, reversed, duplicated or paid with the wrong reference, contact the store promptly with your order number and proof of payment. We will investigate and may request additional information to match the payment. Where a duplicate or incorrect payment is verified, we will discuss a correction or refund in accordance with applicable law. We do not claim that any payment is irreversible or that all refunds are excluded.
+
+5. SECURITY AND FRAUD PREVENTION
+Never send your banking password, one-time PIN, card PIN or full bank login details to anyone claiming to represent the store. Legitimate EFT payment requires only the published account details and your order reference. Report suspicious payment requests, altered banking details or unexpected messages immediately using the security contact published in the live privacy disclosure panel and the support channels below. We may delay dispatch or verification where we reasonably suspect fraud, money laundering or an unauthorised transaction, and will communicate the reason and next steps.
+
+6. RECEIPTS, RECORDS AND DISPUTES
+Order confirmations, payment records and verification notes are retained to administer the order, meet tax and accounting obligations and resolve disputes in accordance with the retention information published in the live privacy disclosure panel. If you dispute a payment or charge, contact us first with your order number so we can investigate; you also retain any rights you may have under the CPA, ECTA, your bank's dispute process or applicable law.`,
+  },
+  {
+    id: 'complaints',
+    title: 'Customer Complaints & Contact',
+    subtitle: 'How to raise a complaint, expected response steps, escalation and regulator contacts.',
+    lastReviewed: 'Draft template — owner and legal review required',
+    content: `IMPORTANT: This is an editable draft complaints procedure template for a South African online store. It must be reviewed by the owner and a qualified South African legal practitioner before launch. It is intended to align with the Consumer Protection Act 68 of 2008 (CPA), the Electronic Communications and Transactions Act 25 of 2002 (ECTA), the Protection of Personal Information Act 4 of 2013 (POPIA) and guidance published by the Information Regulator and the National Consumer Commission. It does not limit any statutory right or create a claim that the store is a member of a dispute-resolution scheme unless the owner has actually joined one and disclosed it.
+
+1. HOW TO LODGE A COMPLAINT
+Please contact us using the support email, telephone number and support hours shown in the live disclosure panel below, quoting your order number (for example XL-000001) and a clear description of the issue. You may also use the privacy contact and request method shown below for complaints about personal information. Include photographs or other evidence where useful, but do not send passwords, one-time PINs or unnecessary sensitive information.
+
+2. WHAT HAPPENS NEXT
+We aim to acknowledge complaints within a reasonable period during support hours, investigate fairly and keep you informed of progress. We may ask for information needed to identify the order, verify your identity or understand the problem. Target timelines are set out by the owner in the live operational details and may be adjusted where more information is needed or where a law sets a specific period. A complaint about defective or incorrectly supplied goods is also handled under the Returns & Refunds Policy and CPA sections 55–56, and a privacy complaint is also handled under the POPIA notice below.
+
+3. INTERNAL ESCALATION
+If you are not satisfied with the first response, ask for the matter to be escalated to the owner or Information Officer as appropriate using the live contact details below. We will explain the next step, identify the person handling the matter and record the outcome. We will not require you to waive any legal rights as a condition of lodging or escalating a complaint.
+
+4. EXTERNAL REGULATORS AND REMEDIES
+Depending on the nature of the complaint, you may also contact:
+- The National Consumer Commission (NCC) or another consumer protection body established under the CPA, using the contact details published by the NCC.
+- The Consumer Goods and Services Ombud (CGSO) only if the store has joined that scheme and the owner has updated the live disclosure panel to say so; no membership is claimed by default.
+- The Information Regulator (South Africa) for complaints about the processing of personal information or PAIA/POPIA rights, using the contact details at https://inforeg.org.za or the live contact panel.
+- A court or other forum where the law provides a remedy.
+Nothing in this procedure prevents you from approaching a regulator or court where the law allows it.`,
   },
 ];
 

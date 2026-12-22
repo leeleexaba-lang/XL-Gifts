@@ -198,12 +198,31 @@ export function AdminOrdersTab({
     }
   };
 
-  const viewProofAuthenticated = async (fileId: string, fileName: string, mimeType: string) => {
+  const viewProofAuthenticated = async (
+    orderId: string,
+    proofId: string,
+    fileName: string,
+    mimeType: string,
+  ) => {
     try {
-      const res = await fetch(`/api/uploads/proof/${encodeURIComponent(fileId)}`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
+      const res = await fetch('/api/admin/proofs/download', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ orderId, proofId }),
       });
-      if (!res.ok) throw new Error('Unable to load proof file.');
+      if (!res.ok) {
+        let message = 'Unable to load proof file.';
+        try {
+          const body = (await res.json()) as { error?: string };
+          if (body?.error) message = body.error;
+        } catch {
+          // Keep the generic message if the error response is not JSON.
+        }
+        throw new Error(message);
+      }
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
       setProofPreview({ fileName, mimeType, blobUrl });
@@ -515,7 +534,14 @@ export function AdminOrdersTab({
                           </div>
                           <button
                             type="button"
-                            onClick={() => void viewProofAuthenticated(p.fileId, p.fileName, p.mimeType)}
+                            onClick={() =>
+                              void viewProofAuthenticated(
+                                selected.id,
+                                p.id,
+                                p.fileName,
+                                p.mimeType ?? 'application/octet-stream',
+                              )
+                            }
                             className="inline-flex items-center min-h-[44px] px-2 text-[#17233C] font-medium hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             View File

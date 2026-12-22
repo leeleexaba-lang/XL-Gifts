@@ -21,13 +21,27 @@ import {
 } from '../src/types/domain.ts';
 import { isOrderNumberFormat, isValidEmail, isValidPhone, renderTemplateText } from '../src/utils/commerce.ts';
 import {
-  buildBackupPayload,
   decryptBackup,
-  encryptBackup,
   restoreBackup,
   summariseRestore,
   type BackupEnvelope,
 } from './backup.ts';
+import {
+  createCorrelationId,
+  logErrorDetail,
+  logEvent,
+  runWithCorrelationId,
+} from './logger.ts';
+import {
+  createBackupArchive,
+  deleteBackupArchive,
+  exportStoredBackupArchive,
+  getBackupStatus,
+  pruneBackupArchives,
+  reconcileIncompleteBackups,
+  restoreStoredBackupArchive,
+  verifyStoredBackupArchive,
+} from './backupArchive.ts';
 
 export interface AppDependencies {
   store: DocumentStore;
@@ -50,10 +64,27 @@ function clientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
+function safeLogPath(path: string): string {
+  return path
+    .replace(/\/[A-Za-z0-9_-]{16,}/g, '/:id')
+    .replace(/\/pop_[A-Za-z0-9_.-]+/g, '/:proof')
+    .replace(/\/prd_[A-Za-z0-9_.-]+/g, '/:image');
+}
+
+function actorHash(actor: string | undefined): string | undefined {
+  if (!actor) return undefined;
+  return crypto.createHash('sha256').update(actor.trim().toLowerCase()).digest('hex').slice(0, 12);
+}
+
 function enforceLimit(limiter: SlidingWindowRateLimiter): RequestHandler {
   return (req, res, next) => {
     const decision = limiter.check(clientIp(req));
     if (!decision.allowed) {
+      logEvent('warning', 'security.rate_limited', {
+        method: req.method,
+        path: safeLogPath(req.path),
+        retryAfterSeconds: decision.retryAfterSeconds,
+      });
       res.setHeader('Retry-After', String(decision.retryAfterSeconds));
       res.status(429).json({
         error: `Too many requests. Please wait ${decision.retryAfterSeconds} seconds and try again.`,
@@ -70,12 +101,23 @@ function asyncRoute(fn: AsyncRoute): RequestHandler {
   return (req, res, next) => {
     fn(req, res).catch((error: unknown) => {
       if (error instanceof StoreError) {
+        if (error.status === 401 || error.status === 403 || error.status === 429) {
+          logEvent('warning', 'security.request_denied', {
+            method: req.method,
+            path: safeLogPath(req.path),
+            statusCode: error.status,
+          });
+        }
         res.status(error.status).json({ error: error.message });
         return;
       }
-      // Never log request bodies, tokens, PII or administrator emails.
-      const safePath = req.path.replace(/\/[A-Za-z0-9_-]{12,}/g, '/:id');
-      console.error('[api] unhandled route error', req.method, safePath);
+      // Never log request bodies, tokens, PII, banking details or secrets.
+      // Only the method, sanitised route and scrub-safe error metadata.
+      logEvent('error', 'api.unhandled_error', {
+        method: req.method,
+        path: safeLogPath(req.path),
+        ...logErrorDetail(error),
+      });
       res.status(500).json({ error: 'An unexpected server error occurred.' });
     });
   };
@@ -135,17 +177,20 @@ export function createApp(deps: AppDependencies): express.Express {
   });
 
   const isProduction = process.env.NODE_ENV === 'production';
+  // Tightened CSP: Firebase Auth/Firestore endpoints are explicitly listed
+  // instead of broad *.google.com / *.googleapis.com wildcards. `data:` in
+  // script-src is required by @vitejs/plugin-legacy's inline modern-browser
+  // detection module; `img-src https:` remains for owner-configured product
+  // and logo images and is documented in docs/security.md.
+  // Dev-only loopback/ws and unsafe-eval entries are omitted in production.
   const contentSecurityPolicy = [
     "default-src 'self'",
-    // `data:` is required by @vitejs/plugin-legacy's inline modern-browser
-    // detection module (`import 'data:text/javascript,...'`). Without it the
-    // modern entry guard fails in production and both bundles can run.
-    `script-src 'self' 'unsafe-inline' data: https://apis.google.com https://www.gstatic.com https://*.firebaseapp.com https://*.google.com${isProduction ? '' : " 'unsafe-eval'"}`,
+    `script-src 'self' 'unsafe-inline' data: https://apis.google.com https://www.gstatic.com https://supple-axle-mc9s2.firebaseapp.com https://accounts.google.com${isProduction ? '' : " 'unsafe-eval'"}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https:",
-    `connect-src 'self' https://*.googleapis.com https://*.google.com https://*.firebaseio.com https://*.firebaseapp.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com wss://*.firebaseio.com${isProduction ? '' : ' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*'}`,
-    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://*.google.com",
+    `connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://firebase.googleapis.com https://www.googleapis.com https://supple-axle-mc9s2.firebaseapp.com https://supple-axle-mc9s2.web.app https://accounts.google.com${isProduction ? '' : ' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*'}`,
+    "frame-src 'self' https://supple-axle-mc9s2.firebaseapp.com https://accounts.google.com",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
@@ -166,6 +211,32 @@ export function createApp(deps: AppDependencies): express.Express {
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+    next();
+  });
+
+  // Correlate all events for a request and expose the ID for support/debugging.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const supplied = String(req.headers['x-request-id'] ?? '').trim();
+    const correlationId = /^[A-Za-z0-9_-]{8,80}$/.test(supplied)
+      ? supplied
+      : createCorrelationId();
+    res.setHeader('X-Request-Id', correlationId);
+    runWithCorrelationId(correlationId, () => next());
+  });
+
+  // Structured admin action log (never includes request bodies or raw emails).
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.on('finish', () => {
+      if (req.path.startsWith('/api/admin/') && res.statusCode < 400) {
+        const actor = (req as Request & { adminActor?: string }).adminActor;
+        logEvent('info', 'admin.action', {
+          method: req.method,
+          path: safeLogPath(req.path),
+          statusCode: res.statusCode,
+          actorHash: actorHash(actor),
+        });
+      }
+    });
     next();
   });
 
@@ -401,25 +472,61 @@ export function createApp(deps: AppDependencies): express.Express {
     }),
   );
 
+  // Legacy GET compatibility for administrators: never accepts tokens in the
+  // URL query string, still requires an authenticated admin and validates the
+  // file↔order association server-side. The admin UI uses the POST route below.
   app.get(
     '/api/uploads/proof/:fileId',
     admin.requireAdmin,
     asyncRoute(async (req, res) => {
-      const fileId = String(req.params.fileId ?? '');
-      if (!/^[a-zA-Z0-9_-]+\.(png|jpg|webp|pdf)$/.test(fileId)) {
-        throw new StoreError(404, 'Proof document not found.');
+      const sensitiveQueryKeys = Object.keys(req.query ?? {}).filter((key) =>
+        /token|auth|key|sig|secret|password|credential|jwt|session/i.test(key),
+      );
+      if (sensitiveQueryKeys.length > 0) {
+        logEvent('warning', 'security.proof_query_credential_rejected', {
+          path: '/api/uploads/proof/:fileId',
+          queryKeyCount: sensitiveQueryKeys.length,
+        });
+        throw new StoreError(
+          400,
+          'Proof downloads do not accept credentials in the URL. Authenticate as an administrator and use the authenticated download action.',
+        );
       }
-
-      const meta = await orders.getUploadMeta(fileId);
-      if (!meta) throw new StoreError(404, 'Proof document not found.');
-
-      const stream = await files.stream('proofs', fileId);
+      const fileId = String(req.params.fileId ?? '');
+      const resolved = await orders.resolveProofDownload({ fileId });
+      const stream = await files.stream('proofs', resolved.fileId);
       if (!stream) throw new StoreError(404, 'Proof document not found.');
 
-      res.setHeader('Content-Type', String(meta.mimeType ?? 'application/octet-stream'));
+      res.setHeader('Content-Type', resolved.mimeType);
       res.setHeader(
         'Content-Disposition',
-        `inline; filename="${sanitizeDisplayFilename(String(meta.fileName ?? fileId))}"`,
+        `attachment; filename="${sanitizeDisplayFilename(resolved.fileName)}"`,
+      );
+      res.setHeader('Cache-Control', 'private, no-store');
+      stream.pipe(res);
+    }),
+  );
+
+  // Preferred proof download: POST body with explicit order/proof references,
+  // validated server-side before streaming. Requires administrator auth.
+  app.post(
+    '/api/admin/proofs/download',
+    admin.requireAdmin,
+    asyncRoute(async (req, res) => {
+      const body = (req.body ?? {}) as { orderId?: unknown; proofId?: unknown };
+      const orderId = String(body.orderId ?? '').trim();
+      const proofId = String(body.proofId ?? '').trim();
+      if (!orderId || !proofId) {
+        throw new StoreError(400, 'Order and proof references are required.');
+      }
+      const resolved = await orders.resolveProofDownload({ orderId, proofId });
+      const stream = await files.stream('proofs', resolved.fileId);
+      if (!stream) throw new StoreError(404, 'Proof document not found.');
+
+      res.setHeader('Content-Type', resolved.mimeType);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${sanitizeDisplayFilename(resolved.fileName)}"`,
       );
       res.setHeader('Cache-Control', 'private, no-store');
       stream.pipe(res);
@@ -562,36 +669,164 @@ export function createApp(deps: AppDependencies): express.Express {
   // Protected administrator API
   // -------------------------------------------------------------------------
 
+  app.get(
+    '/api/admin/backup/status',
+    admin.requireAdmin,
+    asyncRoute(async (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await getBackupStatus(store));
+    }),
+  );
+
   app.post(
     '/api/admin/backup/export',
     admin.requireAdmin,
     backupJsonParser,
     asyncRoute(async (req, res) => {
       const passphrase = String((req.body ?? {}).passphrase ?? '');
-      const payload = await buildBackupPayload(store);
-      const envelope = encryptBackup(payload, passphrase);
-      const documentCount = Object.keys(payload.documents).length;
+      const created = await createBackupArchive(store, {
+        passphrase,
+        kind: 'manual',
+        actor: adminActorOf(req),
+      });
+      const exported = await exportStoredBackupArchive(store, created.archive.id);
+      await pruneBackupArchives(store);
       await catalogue.recordAdminAudit({
         actor: adminActorOf(req),
         action: 'backup_exported',
         entity: 'backup',
-        entityId: 'export',
-        summary: `Encrypted backup exported (${documentCount} document(s)).`,
+        entityId: created.archive.id,
+        summary: `Encrypted backup exported and stored privately (${created.archive.documentCount} document(s)).`,
       });
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        fileName: `xl-media-backup-${new Date().toISOString().slice(0, 10)}.json`,
-        envelope,
+        fileName: exported.fileName,
+        envelope: exported.envelope,
+        archive: created.archive,
         summary: {
+          ...created.summary,
           valid: true,
           dryRun: false,
-          totalDocuments: documentCount,
+          totalDocuments: created.summary.totalDocuments,
           existingDocuments: 0,
-          newDocuments: documentCount,
-          collections: payload.counts,
-          exportedAtIso: payload.exportedAtIso,
+          newDocuments: created.summary.totalDocuments,
+          collections: created.archive.counts,
+          exportedAtIso: created.archive.exportedAtIso,
         },
       });
+    }),
+  );
+
+  app.post(
+    '/api/admin/backup/archives',
+    admin.requireAdmin,
+    backupJsonParser,
+    asyncRoute(async (req, res) => {
+      const passphrase = String((req.body ?? {}).passphrase ?? '');
+      const created = await createBackupArchive(store, {
+        passphrase,
+        kind: 'manual',
+        actor: adminActorOf(req),
+      });
+      await pruneBackupArchives(store);
+      await catalogue.recordAdminAudit({
+        actor: adminActorOf(req),
+        action: 'backup_archived',
+        entity: 'backup',
+        entityId: created.archive.id,
+        summary: `Private backup archive created (${created.archive.documentCount} document(s)).`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(created);
+    }),
+  );
+
+  app.post(
+    '/api/admin/backup/archives/:archiveId/export',
+    admin.requireAdmin,
+    backupJsonParser,
+    asyncRoute(async (req, res) => {
+      const exported = await exportStoredBackupArchive(store, String(req.params.archiveId));
+      await catalogue.recordAdminAudit({
+        actor: adminActorOf(req),
+        action: 'backup_archive_exported',
+        entity: 'backup',
+        entityId: exported.archive.id,
+        summary: `Stored backup archive downloaded (${exported.summary.totalDocuments} document(s)).`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(exported);
+    }),
+  );
+
+  app.post(
+    '/api/admin/backup/archives/:archiveId/verify',
+    admin.requireAdmin,
+    backupJsonParser,
+    asyncRoute(async (req, res) => {
+      const passphrase = String((req.body ?? {}).passphrase ?? '');
+      const verified = await verifyStoredBackupArchive(
+        store,
+        String(req.params.archiveId),
+        passphrase,
+      );
+      logEvent('info', 'backup.archive_verified', {
+        archiveId: verified.archive.id,
+        documentCount: verified.summary.totalDocuments,
+      });
+      await catalogue.recordAdminAudit({
+        actor: adminActorOf(req),
+        action: 'backup_archive_verified',
+        entity: 'backup',
+        entityId: verified.archive.id,
+        summary: `Stored backup archive integrity + dry-run verified (${verified.summary.totalDocuments} document(s)).`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(verified);
+    }),
+  );
+
+  app.post(
+    '/api/admin/backup/archives/:archiveId/restore',
+    admin.requireAdmin,
+    backupJsonParser,
+    asyncRoute(async (req, res) => {
+      const body = (req.body ?? {}) as { passphrase?: string; confirmation?: string };
+      const result = await restoreStoredBackupArchive(store, String(req.params.archiveId), {
+        passphrase: String(body.passphrase ?? ''),
+        confirmation: String(body.confirmation ?? ''),
+      });
+      await catalogue.recordAdminAudit({
+        actor: adminActorOf(req),
+        action: 'backup_archive_restored',
+        entity: 'backup',
+        entityId: result.archiveId,
+        summary: `Stored backup restored (${result.restoredDocuments} document(s) written; no live documents deleted).`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        summary: {
+          ...result,
+          dryRun: false,
+          restoredDocuments: result.restoredDocuments,
+        },
+      });
+    }),
+  );
+
+  app.delete(
+    '/api/admin/backup/archives/:archiveId',
+    admin.requireAdmin,
+    asyncRoute(async (req, res) => {
+      const result = await deleteBackupArchive(store, String(req.params.archiveId));
+      await catalogue.recordAdminAudit({
+        actor: adminActorOf(req),
+        action: 'backup_archive_deleted',
+        entity: 'backup',
+        entityId: result.archiveId,
+        summary: `Stored backup archive deleted (${result.deletedChunks} chunk(s) removed).`,
+      });
+      res.json(result);
     }),
   );
 
@@ -627,6 +862,9 @@ export function createApp(deps: AppDependencies): express.Express {
       );
       const preview = await summariseRestore(store, payload, false);
       const result = await restoreBackup(store, payload, String(body.confirmation ?? ''));
+      logEvent('warning', 'backup.file_restored', {
+        documentCount: result.totalDocuments,
+      });
       await catalogue.recordAdminAudit({
         actor: adminActorOf(req),
         action: 'backup_restored',

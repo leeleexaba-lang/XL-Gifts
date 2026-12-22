@@ -99,11 +99,15 @@ test('a client cannot grant itself administrator access', { skip }, async () => 
   await assertFails(getDoc(doc(db, 'admins/attacker')));
 });
 
-test('private configuration, costs, uploads, newsletter and audit logs stay server-only', { skip }, async () => {
+test('private configuration, costs, uploads, newsletter, backup archives and audit logs stay server-only', { skip }, async () => {
   const db = dbFor('user-1');
   for (const path of [
+    'storeConfig/public',
     'storeConfig/banking',
     'storeConfig/integrations',
+    'backupRuns/run_1',
+    'backupArchives/bkp_1',
+    'backupArchives/bkp_1/chunks/0001',
     'productCosts/prod-1',
     'suppliers/sup-1',
     'uploads/pop_1.png',
@@ -119,16 +123,19 @@ test('private configuration, costs, uploads, newsletter and audit logs stay serv
   }
 });
 
-test('rules source denies private collections and keeps only public catalogue/branding readable', () => {
+test('rules source denies private collections and keeps only public catalogue/legal pages readable', () => {
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   assert.doesNotMatch(rules, /allow\s+read,\s*write:\s*if\s+true/);
   assert.doesNotMatch(rules, /allow\s+write:\s*if\s+true/);
-  // Banking, integrations and every other storeConfig document are server-only.
+  // ALL storeConfig documents (including public settings with private
+  // compliance fields) are server-only; never readable by browsers.
   assert.match(
     rules,
-    /match \/storeConfig\/\{configId\} \{[\s\S]*?allow read: if configId == 'public';[\s\S]*?allow write: if false;/,
+    /match \/storeConfig\/\{configId\} \{[\s\S]*?allow read, write: if false;/,
   );
+  assert.doesNotMatch(rules, /allow read: if configId == 'public'/);
   for (const collectionName of [
+    'storeConfig',
     'orders',
     'orderLookups',
     'orderNumbers',
@@ -137,6 +144,8 @@ test('rules source denies private collections and keeps only public catalogue/br
     'paymentIdempotency',
     'uploads',
     'uploadBlobs',
+    'backupRuns',
+    'backupArchives',
     'newsletterSubscribers',
     'newsletterSuppressions',
     'productCosts',
@@ -156,9 +165,12 @@ test('rules source denies private collections and keeps only public catalogue/br
   }
 });
 
-test('public storefront settings remain readable but banking details are not', { skip }, async () => {
+test('store settings and private backup archives remain unreadable and unwritable by clients', { skip }, async () => {
   const guest = dbFor();
-  await assertSucceeds(getDoc(doc(guest, 'storeConfig/public')));
+  await assertFails(getDoc(doc(guest, 'storeConfig/public')));
   await assertFails(getDoc(doc(guest, 'storeConfig/banking')));
   await assertFails(setDoc(doc(guest, 'storeConfig/public'), { contactEmail: 'attacker@example.com' }));
+  await assertFails(getDoc(doc(guest, 'backupArchives/bkp_1')));
+  await assertFails(getDoc(doc(guest, 'backupArchives/bkp_1/chunks/0001')));
+  await assertFails(setDoc(doc(guest, 'backupRuns/run_1'), { status: 'completed' }));
 });

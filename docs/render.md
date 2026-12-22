@@ -32,6 +32,12 @@ Browser → Render (Express + built SPA) → Firestore (data + upload blobs)
    - `ADMIN_EMAILS` — the verified Google email(s) allowed into `/admin`
    - `APP_URL` is set in `render.yaml` to `https://gifts.xlmedia.co.za`;
      update it there if the store hostname changes.
+   - Optional scheduled backups: set `BACKUP_PASSPHRASE` (≥12 characters) and
+     `BACKUP_SCHEDULE_ENABLED=true` in the dashboard. Never commit the
+     passphrase. Free-tier sleep can delay scheduled runs, so also keep
+     downloaded encrypted archives (see `docs/backup-restore.md`).
+   - `CHECKOUT_TEST_MODE` is fixed to `false` in `render.yaml`; production never
+     permits simulated orders.
 4. Deploy. The build runs `npm ci --include=dev && npm run build`; the service
    starts with `npm start` and reports healthy at `/api/health`.
 5. In **Firebase Console → Authentication → Settings → Authorized domains**, make
@@ -74,8 +80,14 @@ curl https://gifts.xlmedia.co.za/api/health
 # { "ok": true, "service": "xl-media-store", "storeBackend": "firestore" }
 ```
 
-Then place a test order and upload a proof. It must move the order to a
-*verification* state and must **not** mark it paid.
+Then browse the storefront. Checkout is **intentionally blocked** until the
+owner has configured seller, banking, operations and legal/POPIA details in
+Admin → Settings; the API refuses to create real orders until then. Once
+configured, place a low-value test order and upload a proof. It must move the
+order to a *verification* state and must **not** mark it paid.
+
+Security headers, logging, CSP exceptions and the checkout gate are documented
+in `docs/security.md`.
 
 ## Limits of the free tier
 
@@ -84,6 +96,9 @@ Then place a test order and upload a proof. It must move the order to a
   handful of writes, so this suits a low-volume store but not heavy traffic.
 - Render's free instance has limited CPU/RAM; image-heavy admin screens may be
   slow.
+- Private stored backup archives consume the same Firestore free quota. Keep
+  `BACKUP_RETENTION_COUNT` small (for example 3–7) and download an encrypted
+  copy before major changes.
 - No transactional email is sent (draft-only mode) until an email provider is
   configured.
 

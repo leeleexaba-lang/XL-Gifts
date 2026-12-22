@@ -19,6 +19,7 @@ The app reads environment variables through `server/config.ts` and
 | --- | --- | --- |
 | `STORE_BACKEND` | — | `local` forces the file-backed store in development/tests. Ignored in production. |
 | `DATA_DIR` | `./server-data` | Local store and uploads. Contains customer data; keep ignored. |
+| `CHECKOUT_TEST_MODE` | `false` | Allows simulated checkout **only** when `NODE_ENV` is not `production` and `STORE_BACKEND=local`. Bypassed orders are marked `isSample`. Ignored on Firestore/production, which stay blocked. |
 
 ## Firebase / Firestore
 
@@ -35,6 +36,23 @@ The app reads environment variables through `server/config.ts` and
 
 On Google Cloud (Cloud Run, GCE) omit both service-account variables and rely on
 the attached service account (Application Default Credentials).
+
+## Backups
+
+Manual downloads and private stored archives work without configuration. The
+optional in-process scheduler uses:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BACKUP_SCHEDULE_ENABLED` | `false` | `true`/`1`/`yes` enables scheduled archives |
+| `BACKUP_PASSPHRASE` | — | Passphrase for scheduled archives, minimum 12 characters; never stored by the app |
+| `BACKUP_INTERVAL_HOURS` | `24` | Minimum hours between runs (1–720) |
+| `BACKUP_RETENTION_COUNT` | `7` | Newest archives retained (1–100); older archives are deleted |
+
+Scheduled archives live in private Firestore collections (`backupRuns`,
+`backupArchives`). On Render's free tier the instance sleeps when idle, so a run
+can be delayed until the next request. Keep downloaded encrypted archives as
+well. See `docs/backup-restore.md`.
 
 ## Optional integrations
 

@@ -332,6 +332,8 @@ export interface OrderLookupRecord {
   updatedAtIso: string;
 }
 
+export type SellerType = 'individual' | 'sole_proprietor' | 'registered_entity';
+
 export interface PublicStoreConfig {
   id: 'public';
   storeName: string;
@@ -347,6 +349,8 @@ export interface PublicStoreConfig {
   operatingArea: string;
   legalEntityType: string;
   legalSellerName: string;
+  tradingName: string;
+  sellerType: SellerType;
   legalDisclosure: string;
   registrationNumber: string;
   /** Physical business address (ECTA s43). */
@@ -365,10 +369,28 @@ export interface PublicStoreConfig {
   returnsPolicySummary: string;
   accreditationDetails: string;
   popiaInformationOfficerName: string;
+  popiaInformationOfficerPosition: string;
   popiaInformationOfficerEmail: string;
   popiaInformationOfficerPhone: string;
+  /** Owner-confirmed registration status (public); never claim registered unless confirmed. */
+  popiaInformationOfficerRegistrationStatus: string;
+  /** Private compliance reference — admin/server only, stripped from public responses. */
+  popiaInformationOfficerRegistrationReference?: string;
+  /** Private registration/designation date — admin/server only, stripped from public responses. */
+  popiaInformationOfficerRegisteredDate?: string;
   informationRegulatorContact: string;
+  privacyContact: string;
+  privacyRequestMethod: string;
+  privacyDataCategories: string;
+  privacyProcessingPurposes: string;
+  privacyOperators: string;
+  privacyRetention: string;
+  privacySecurityContact: string;
+  /** Private incident escalation procedure — admin/server only, stripped from public responses. */
+  securityIncidentEscalation?: string;
   deliveryPolicySummary: string;
+  deliveryChargesInfo: string;
+  orderProcessingInfo: string;
   standardDeliveryFee: number;
   freeDeliveryThreshold: number;
   collectionEnabled: boolean;
@@ -384,6 +406,14 @@ export interface PublicStoreConfig {
   socialTikTok: string;
   announcementBanner: string;
 }
+
+/** Fields safe to return from public storefront endpoints. */
+export type PublicStoreConfigDto = Omit<
+  PublicStoreConfig,
+  | 'popiaInformationOfficerRegistrationReference'
+  | 'popiaInformationOfficerRegisteredDate'
+  | 'securityIncidentEscalation'
+>;
 
 export interface BankingConfig {
   id: 'banking';

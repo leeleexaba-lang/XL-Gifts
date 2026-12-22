@@ -82,7 +82,21 @@ export function LegalPageView({
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <dt className="text-[11px] text-slate-500">Trading Name</dt>
-                <dd className="font-medium text-[#17233C]">{show(config.storeName)}</dd>
+                <dd className="font-medium text-[#17233C]">
+                  {show(config.tradingName || config.storeName)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Seller Type</dt>
+                <dd className="font-medium text-[#17233C]">
+                  {config.sellerType === 'registered_entity'
+                    ? 'Registered entity'
+                    : config.sellerType === 'sole_proprietor'
+                      ? 'Sole proprietor / trading name'
+                      : config.sellerType === 'individual'
+                        ? 'Individual / natural person'
+                        : 'Not configured'}
+                </dd>
               </div>
               <div>
                 <dt className="text-[11px] text-slate-500">Legal Structure</dt>
@@ -152,10 +166,114 @@ export function LegalPageView({
                 <dt className="text-[11px] text-slate-500">Support Response Time</dt>
                 <dd className="text-slate-700">{show(config.supportResponseTime)}</dd>
               </div>
+              <div className="sm:col-span-2">
+                <dt className="text-[11px] text-slate-500">Collection Instructions</dt>
+                <dd className="text-slate-700">
+                  {config.collectionEnabled
+                    ? show(config.collectionInstructions)
+                    : 'Collection not offered'}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-[11px] text-slate-500">Delivery Charges &amp; Calculation</dt>
+                <dd className="text-slate-700">{show(config.deliveryChargesInfo)}</dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-[11px] text-slate-500">
+                  Order Processing &amp; Dispatch Information
+                </dt>
+                <dd className="text-slate-700">{show(config.orderProcessingInfo)}</dd>
+              </div>
             </dl>
             <p className="text-[12px] text-slate-600 pt-2 border-t border-[#E5E7EB] leading-relaxed">
               {show(config.legalDisclosure)}
             </p>
+            <div className="pt-3 border-t border-[#E5E7EB] space-y-4">
+              <div>
+                <h3 className="font-display text-[14px] font-semibold text-[#17233C] mb-2">
+                  POPIA Information Officer (public details)
+                </h3>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Information Officer</dt>
+                    <dd className="text-slate-700">{show(config.popiaInformationOfficerName)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Position</dt>
+                    <dd className="text-slate-700">
+                      {show(config.popiaInformationOfficerPosition)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Email</dt>
+                    <dd className="text-slate-700 break-all">
+                      {show(config.popiaInformationOfficerEmail)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Telephone</dt>
+                    <dd className="text-slate-700">
+                      {show(config.popiaInformationOfficerPhone)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Registration Status</dt>
+                    <dd className="text-slate-700">
+                      {show(config.popiaInformationOfficerRegistrationStatus)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Privacy Contact</dt>
+                    <dd className="text-slate-700 break-all">{show(config.privacyContact)}</dd>
+                  </div>
+                </dl>
+              </div>
+              <div className="border-t border-[#E5E7EB] pt-3">
+                <h3 className="font-display text-[14px] font-semibold text-[#17233C] mb-2">
+                  Privacy Administration (POPIA)
+                </h3>
+                <dl className="grid grid-cols-1 gap-3">
+                  <div>
+                    <dt className="text-[11px] text-slate-500">
+                      How to submit a privacy request
+                    </dt>
+                    <dd className="text-slate-700">{show(config.privacyRequestMethod)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">
+                      Categories of personal information processed
+                    </dt>
+                    <dd className="text-slate-700">{show(config.privacyDataCategories)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Purposes of processing</dt>
+                    <dd className="text-slate-700">{show(config.privacyProcessingPurposes)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">
+                      Operators / third-party processors
+                    </dt>
+                    <dd className="text-slate-700">{show(config.privacyOperators)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Retention &amp; destruction</dt>
+                    <dd className="text-slate-700">{show(config.privacyRetention)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Security safeguards contact</dt>
+                    <dd className="text-slate-700 break-all">
+                      {show(config.privacySecurityContact)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Information Regulator</dt>
+                    <dd className="text-slate-700 whitespace-pre-line">
+                      {show(config.informationRegulatorContact)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
             <div className="pt-3 border-t border-[#E5E7EB] flex flex-wrap gap-x-5 gap-y-2 text-[12px]">
               <a
                 href="/api/legal/paia-manual"

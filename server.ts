@@ -9,6 +9,11 @@ import { createFileStorage } from './server/fileStorage.ts';
 import { CatalogueService } from './server/services/catalogue.ts';
 import { OrderService } from './server/services/orders.ts';
 import { createStore } from './server/store/index.ts';
+import {
+  getBackupScheduleConfig,
+  reconcileIncompleteBackups,
+  startBackupScheduler,
+} from './server/backupArchive.ts';
 
 function fatal(message: string, error: unknown): never {
   const detail = error instanceof Error ? error.message : String(error);
@@ -37,9 +42,26 @@ async function startServer() {
   console.log(`[store] authoritative backend: ${selection.backend}`);
 
   const store = selection.store;
-  const orders = new OrderService(store);
+  const orders = new OrderService(store, { backend: selection.backend });
   const catalogue = new CatalogueService(store);
   const files = createFileStorage(selection.backend);
+
+  // Safe test-mode bypass is unavailable on production/Firestore; log the
+  // authoritative state at startup (never the credentials or banking data).
+  const checkoutTestMode =
+    process.env.NODE_ENV !== 'production' &&
+    process.env.STORE_BACKEND === 'local' &&
+    process.env.CHECKOUT_TEST_MODE === 'true' &&
+    selection.backend === 'local';
+  if (process.env.CHECKOUT_TEST_MODE === 'true' && !checkoutTestMode) {
+    console.warn(
+      '[checkout] CHECKOUT_TEST_MODE is ignored: it requires a non-production local store and is disabled for real orders.',
+    );
+  } else if (checkoutTestMode) {
+    console.warn(
+      '[checkout] Test mode active on the local store: bypassed orders are marked isSample=true and cannot be created in production.',
+    );
+  }
 
   const admin = createAdminAuth({
     hasAdminDocument: async (uid: string) => {
@@ -53,12 +75,15 @@ async function startServer() {
   // asynchronous driver error after the port is already open.
   try {
     await catalogue.ensureSeeded();
-    // Upgrade only untouched placeholder legal pages and add the PAIA page;
-    // edited pages are never overwritten.
+    // Upgrade only untouched placeholder legal pages and add missing PAIA,
+    // EFT & Payment and Complaints pages; edited pages are never overwritten.
     await catalogue.ensureLegalPagesCurrent();
     // Reconcile once per start so a restored or reset counter cannot reissue an
     // existing reference. Per-checkout creation only bootstraps when missing.
     await orders.ensureOrderCounter();
+    // Any backup left `running` by a previous crash/restart/sleep is marked
+    // `incomplete` so administrators never mistake it for a valid backup.
+    await reconcileIncompleteBackups(store);
   } catch (startupError) {
     if (isProduction) {
       fatal('[fatal] Firestore is not reachable, refusing to start', startupError);
@@ -92,6 +117,18 @@ async function startServer() {
     });
   }
 
+  const scheduler = startBackupScheduler(store, {
+    onError: (error) => {
+      console.error(
+        `[backup] scheduler error: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+    },
+  });
+  const backupConfig = getBackupScheduleConfig();
+  console.log(
+    `[backup] private archive scheduling ${backupConfig.enabled ? `enabled (every ${backupConfig.intervalHours}h, retain ${backupConfig.retentionCount})` : 'disabled'}${backupConfig.enabled && !backupConfig.passphraseConfigured ? ' — BACKUP_PASSPHRASE missing or too short' : ''}`,
+  );
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`XL Media Store running on http://0.0.0.0:${PORT} (${isProduction ? 'production' : 'development'})`);
     if (isProduction && !firebaseApp) {
@@ -100,6 +137,9 @@ async function startServer() {
       );
     }
   });
+
+  // Keep a way to stop timers during graceful shutdown/tests.
+  process.on('SIGTERM', () => scheduler.stop());
 }
 
 process.on('unhandledRejection', (reason) => {

@@ -377,6 +377,8 @@ export function AdminSettingsTab({
                       <img
                         src={variant.preview}
                         alt={`${variant.title} preview`}
+                        loading="lazy"
+                        decoding="async"
                         className={
                           variant.key === 'faviconUrl'
                             ? 'max-h-12 max-w-12 object-contain'
@@ -443,14 +445,44 @@ export function AdminSettingsTab({
         {/* Sole Proprietorship / Future CIPC Transition */}
         <section className="bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]">
           <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
-            Legal Seller &amp; Tax Disclosure (Sole Proprietorship → Company Ready)
+            Seller Identity, Legal &amp; Tax Disclosure (Individual / Sole Prop / Registered Entity)
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">Seller Type</label>
+              <select
+                value={pub.sellerType}
+                onChange={(e) =>
+                  setPub({ ...pub, sellerType: e.target.value as PublicStoreConfig['sellerType'] })
+                }
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              >
+                <option value="individual">Individual / natural person</option>
+                <option value="sole_proprietor">Sole proprietor / trading name</option>
+                <option value="registered_entity">Registered entity (e.g. company / CC)</option>
+              </select>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Individuals are not required to have CIPC registration. Registered entities must
+                supply their registration number.
+              </p>
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Trading / Business Name {pub.sellerType !== 'individual' ? '(required)' : '(optional)'}
+              </label>
+              <input
+                value={pub.tradingName}
+                onChange={(e) => setPub({ ...pub, tradingName: e.target.value })}
+                placeholder="e.g. XL Media"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
             <div>
               <label className="block text-[12px] font-medium mb-1">Legal Entity Type</label>
               <input
                 value={pub.legalEntityType}
                 onChange={(e) => setPub({ ...pub, legalEntityType: e.target.value })}
+                placeholder="e.g. Sole Proprietorship or (Pty) Ltd"
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
@@ -487,7 +519,9 @@ export function AdminSettingsTab({
             </div>
             <div>
               <label className="block text-[12px] font-medium mb-1">
-                CIPC Registration (leave as Sole Prop until registered)
+                {pub.sellerType === 'registered_entity'
+                  ? 'CIPC / Entity Registration Number (required)'
+                  : 'CIPC Registration Number (leave blank/not applicable until registered)'}
               </label>
               <input
                 value={pub.registrationNumber}
@@ -657,6 +691,30 @@ export function AdminSettingsTab({
               />
             </div>
             <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Delivery Charges &amp; Calculation (required for checkout)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.deliveryChargesInfo}
+                onChange={(e) => setPub({ ...pub, deliveryChargesInfo: e.target.value })}
+                placeholder="Explain the standard delivery fee, free-delivery threshold, collection fee and any area-based calculation."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Order Processing &amp; Dispatch Information (required for checkout)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.orderProcessingInfo}
+                onChange={(e) => setPub({ ...pub, orderProcessingInfo: e.target.value })}
+                placeholder="Explain processing days, cut-off times, dispatch process and lead times."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
               <label className="block text-[12px] font-medium mb-1">Delivery Policy Summary</label>
               <textarea
                 rows={3}
@@ -702,6 +760,12 @@ export function AdminSettingsTab({
                 Download
               </a>
             </p>
+            <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+              Do not claim the Information Officer is registered with the Information Regulator
+              unless that registration has actually been confirmed. Private compliance references
+              and incident escalation details below are admin-only and are never sent to public
+              storefront responses.
+            </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -713,6 +777,19 @@ export function AdminSettingsTab({
                 onChange={(e) =>
                   setPub({ ...pub, popiaInformationOfficerName: e.target.value })
                 }
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Information Officer Position
+              </label>
+              <input
+                value={pub.popiaInformationOfficerPosition}
+                onChange={(e) =>
+                  setPub({ ...pub, popiaInformationOfficerPosition: e.target.value })
+                }
+                placeholder="e.g. Owner / Managing Director"
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
@@ -740,6 +817,52 @@ export function AdminSettingsTab({
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Information Officer Registration Status (public)
+              </label>
+              <input
+                value={pub.popiaInformationOfficerRegistrationStatus}
+                onChange={(e) =>
+                  setPub({ ...pub, popiaInformationOfficerRegistrationStatus: e.target.value })
+                }
+                placeholder="e.g. Not yet registered — confirmation pending / Registered with Information Regulator"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                If you state that the Information Officer is registered, you must also record the
+                confirmation reference below or checkout readiness stays blocked.
+              </p>
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Registration Reference (private — admin only)
+              </label>
+              <input
+                value={pub.popiaInformationOfficerRegistrationReference ?? ''}
+                onChange={(e) =>
+                  setPub({
+                    ...pub,
+                    popiaInformationOfficerRegistrationReference: e.target.value,
+                  })
+                }
+                placeholder="Information Regulator registration / confirmation reference"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Registration / Designation Date (private — admin only)
+              </label>
+              <input
+                value={pub.popiaInformationOfficerRegisteredDate ?? ''}
+                onChange={(e) =>
+                  setPub({ ...pub, popiaInformationOfficerRegisteredDate: e.target.value })
+                }
+                placeholder="YYYY-MM-DD or explanatory note"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
             <div className="sm:col-span-2">
               <label className="block text-[12px] font-medium mb-1">
                 Information Regulator Contact Details
@@ -750,6 +873,118 @@ export function AdminSettingsTab({
                 onChange={(e) =>
                   setPub({ ...pub, informationRegulatorContact: e.target.value })
                 }
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* POPIA Privacy Administration */}
+        <section className="bg-white border border-[#E5E7EB] p-6 space-y-4 text-[13px]">
+          <div>
+            <h3 className="font-display text-[16px] font-semibold text-[#17233C]">
+              POPIA Privacy Administration
+            </h3>
+            <p className="text-[12px] text-slate-600 mt-1 leading-relaxed">
+              Describe how the business handles personal information. These fields feed the
+              public Privacy Policy and POPIA notice structures and are required before live
+              checkout is enabled.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Privacy / POPIA Contact (public)
+              </label>
+              <input
+                value={pub.privacyContact}
+                onChange={(e) => setPub({ ...pub, privacyContact: e.target.value })}
+                placeholder="Email and/or phone for privacy requests"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                How Data Subjects Can Submit Privacy Requests (public)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.privacyRequestMethod}
+                onChange={(e) => setPub({ ...pub, privacyRequestMethod: e.target.value })}
+                placeholder="e.g. Email the Information Officer using the form/address below with proof of identity; response within 30 days."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Categories of Personal Information Processed (public)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.privacyDataCategories}
+                onChange={(e) => setPub({ ...pub, privacyDataCategories: e.target.value })}
+                placeholder="e.g. Identity/contact details, delivery address, order and payment reconciliation records, correspondence."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Purposes of Processing (public)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.privacyProcessingPurposes}
+                onChange={(e) => setPub({ ...pub, privacyProcessingPurposes: e.target.value })}
+                placeholder="e.g. Processing orders, arranging delivery/collection, customer support, accounting and legal record-keeping."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Operators / Third-Party Processors (public)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.privacyOperators}
+                onChange={(e) => setPub({ ...pub, privacyOperators: e.target.value })}
+                placeholder="e.g. Courier partners, email/hosting providers, payment/accounting services and any suppliers who receive limited order data."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-medium mb-1">
+                Retention Periods &amp; Destruction (public)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.privacyRetention}
+                onChange={(e) => setPub({ ...pub, privacyRetention: e.target.value })}
+                placeholder="e.g. Order and tax records retained for the statutory period; marketing/query records deleted when no longer needed."
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Security Safeguards Contact (public)
+              </label>
+              <input
+                value={pub.privacySecurityContact}
+                onChange={(e) => setPub({ ...pub, privacySecurityContact: e.target.value })}
+                placeholder="Who to contact about a suspected security compromise"
+                className="w-full border border-[#D1D5DB] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                Security Incident Escalation Procedure (private — admin only)
+              </label>
+              <textarea
+                rows={3}
+                value={pub.securityIncidentEscalation ?? ''}
+                onChange={(e) =>
+                  setPub({ ...pub, securityIncidentEscalation: e.target.value })
+                }
+                placeholder="Admin-only internal escalation steps, contacts and notification timelines."
                 className="w-full border border-[#D1D5DB] px-3 py-2"
               />
             </div>

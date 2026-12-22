@@ -13,6 +13,8 @@ export const ORDER_POLICY_PAGE_IDS = [
   'delivery',
   'returns',
   'personalised-conditions',
+  'eft-payment',
+  'complaints',
 ] as const;
 
 export function computeLegalContentHash(page: Pick<LegalPage, 'title' | 'subtitle' | 'content'>): string {

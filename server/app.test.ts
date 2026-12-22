@@ -479,8 +479,52 @@ test('security headers and CSP are applied to API and document responses', async
   assert.match(csp, /script-src [^;]*https:\/\/apis\.google\.com/);
   assert.match(csp, /style-src [^;]*fonts\.googleapis\.com/);
   assert.match(csp, /connect-src [^;]*firestore\.googleapis\.com/);
+  assert.match(csp, /connect-src [^;]*supple-axle-mc9s2\.firebaseapp\.com/);
   assert.match(csp, /img-src [^;]*data:/);
   assert.match(csp, /base-uri 'self'/);
+  // Broad wildcards removed; only explicit Firebase project endpoints remain.
+  for (const wildcard of [
+    '*.google.com',
+    '*.googleapis.com',
+    '*.firebaseio.com',
+    '*.firebaseapp.com',
+  ]) {
+    assert.equal(csp.includes(wildcard), false, `CSP must not include broad wildcard ${wildcard}`);
+  }
+});
+
+test('production CSP omits development-only eval/loopback sources and upgrades insecure requests', async () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    const app = createApp({
+      store: {} as never,
+      orders: {} as never,
+      catalogue: {} as never,
+      files: {} as never,
+      admin: {
+        requireAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
+      } as never,
+      backend: 'local',
+    });
+    const server: Server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    try {
+      const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const response = await fetch(`${baseUrl}/api/health`);
+      const csp = response.headers.get('content-security-policy') ?? '';
+      assert.equal(csp.includes("'unsafe-eval'"), false);
+      assert.equal(csp.includes('ws://localhost'), false);
+      assert.equal(csp.includes('http://127.0.0.1'), false);
+      assert.match(csp, /upgrade-insecure-requests/);
+      assert.match(csp, /script-src [^;]*https:\/\/supple-axle-mc9s2\.firebaseapp\.com/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
 });
 
 test('customer checkout response excludes supplier, internal and audit fields', async () => {
@@ -645,3 +689,126 @@ test('PAIA private-body manual is available inline and as a download with live s
   );
 });
 
+
+test('proof download POST validates admin auth and order/proof association and rejects URL credentials', async () => {
+  const bootstrap = (await (await fetch(`${baseUrl}/api/store/bootstrap`)).json()) as any;
+  const product = bootstrap.products.find(
+    (entry: any) =>
+      entry.orderMode !== 'custom_quote' &&
+      entry.availability !== 'out_of_stock' &&
+      entry.availability !== 'archived',
+  );
+  assert.ok(product, 'expected a sellable product');
+
+  const createRes = await fetch(`${baseUrl}/api/orders/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      customerName: 'Proof Download Tester',
+      customerEmail: 'proof-download@example.co.za',
+      customerPhone: '082 555 4242',
+      fulfillmentMethod: 'collection',
+      termsAccepted: true,
+      personalisationPolicyAccepted: true,
+      items: [
+        {
+          productId: product.id,
+          quantity: 1,
+          selectedColour: product.colours?.[0]?.name,
+          selectedSize: product.sizes?.[0],
+          personalisation: Object.fromEntries(
+            ((product.personalisationFields ?? []) as Array<{ key: string }>).map((field) => [
+              field.key,
+              'Test',
+            ]),
+          ),
+        },
+      ],
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const created = (await createRes.json()) as any;
+
+  const uploadRes = await fetch(`${baseUrl}/api/uploads/proof`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      orderNumber: created.order.orderNumber,
+      verifier: 'proof-download@example.co.za',
+      kind: 'deposit',
+      fileName: 'bank-receipt.png',
+      dataBase64: `data:image/png;base64,${PNG_1X1}`,
+    }),
+  });
+  assert.equal(uploadRes.status, 201);
+  const uploaded = (await uploadRes.json()) as any;
+  const proofId = String(uploaded.proof.id);
+  const body = JSON.stringify({ orderId: created.order.id, proofId });
+  const adminHeaders = {
+    'content-type': 'application/json',
+    authorization: 'Bearer admin-token',
+  };
+
+  const anonymous = await fetch(`${baseUrl}/api/admin/proofs/download`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body,
+  });
+  assert.equal(anonymous.status, 401);
+
+  const guest = await fetch(`${baseUrl}/api/admin/proofs/download`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer guest-token' },
+    body,
+  });
+  assert.equal(guest.status, 403);
+
+  const missingRefs = await fetch(`${baseUrl}/api/admin/proofs/download`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({}),
+  });
+  assert.equal(missingRefs.status, 400);
+
+  const missingProof = await fetch(`${baseUrl}/api/admin/proofs/download`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ orderId: created.order.id, proofId: 'prf_does_not_exist' }),
+  });
+  assert.equal(missingProof.status, 404);
+
+  const wrongOrder = await fetch(`${baseUrl}/api/admin/proofs/download`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ orderId: 'ord_does_not_exist', proofId }),
+  });
+  assert.equal(wrongOrder.status, 404);
+
+  const valid = await fetch(`${baseUrl}/api/admin/proofs/download`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body,
+  });
+  assert.equal(valid.status, 200);
+  assert.equal(valid.headers.get('content-type'), 'image/png');
+  assert.equal(valid.headers.get('cache-control'), 'private, no-store');
+  assert.match(valid.headers.get('content-disposition') ?? '', /^attachment; filename="bank-receipt\.png"$/);
+  assert.deepEqual(
+    Buffer.from(await valid.arrayBuffer()),
+    Buffer.from(PNG_1X1, 'base64'),
+  );
+
+  // Legacy GET still works for admins without query credentials, but rejects
+  // any credential-like query string rather than accepting tokens in URLs.
+  const legacyOk = await fetch(`${baseUrl}/api/uploads/proof/${String(uploaded.fileId)}`, {
+    headers: { authorization: 'Bearer admin-token' },
+  });
+  assert.equal(legacyOk.status, 200);
+  const legacyQuery = await fetch(
+    `${baseUrl}/api/uploads/proof/${String(uploaded.fileId)}?token=${encodeURIComponent(created.order.lookupHash)}`,
+    { headers: { authorization: 'Bearer admin-token' } },
+  );
+  assert.equal(legacyQuery.status, 400);
+  const legacyBody = (await legacyQuery.json()) as { error: string };
+  assert.match(legacyBody.error, /do not accept credentials in the URL/i);
+});
