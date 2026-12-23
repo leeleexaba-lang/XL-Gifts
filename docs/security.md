@@ -127,7 +127,9 @@ frame-ancestors 'none'; upgrade-insecure-requests
 Additional headers: `X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: strict-origin-when-cross-origin`,
-`Cross-Origin-Opener-Policy: same-origin-allow-popups`,
+`Cross-Origin-Opener-Policy: unsafe-none` (kept open for the Firebase/Google
+sign-in popup; anti-framing is enforced by `X-Frame-Options` and CSP
+`frame-ancestors`),
 `X-Permitted-Cross-Domain-Policies: none`,
 `Permissions-Policy: camera=(), microphone=(), geolocation=()` and HSTS on HTTPS.
 

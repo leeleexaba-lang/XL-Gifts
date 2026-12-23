@@ -467,6 +467,7 @@ test('security headers and CSP are applied to API and document responses', async
   });
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.equal(response.headers.get('cross-origin-opener-policy'), 'unsafe-none');
   assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
   assert.match(response.headers.get('permissions-policy') ?? '', /camera=\(\)/);
   assert.match(response.headers.get('strict-transport-security') ?? '', /max-age=31536000/);

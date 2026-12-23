@@ -205,7 +205,10 @@ export function createApp(deps: AppDependencies): express.Express {
     // The store is not intended to be embedded by third parties.
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Content-Security-Policy', contentSecurityPolicy);
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    // Keep popup-based Google/Firebase sign-in working on browsers that
+    // otherwise sever the opener reference under COOP. Clickjacking protection
+    // is enforced separately by X-Frame-Options and CSP frame-ancestors.
+    res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
