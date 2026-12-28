@@ -21,10 +21,10 @@ export function Footer({ config, departments, legalPages, onNavigate }: FooterPr
           {/* Column 1: Brand & Honest Sole-Proprietor Disclosure */}
           <div className="space-y-4">
             <StoreLogo
-              src={config.logoLightUrl}
+              src={config.logoLightUrl || '/brand/xl-footer-logo-horizontal.webp'}
               alt={`${config.storeName || 'XL Media'} logo`}
               fallbackText={config.logoText || 'XL MEDIA'}
-              imgClassName="h-10 w-auto max-w-[220px] object-contain"
+              imgClassName="h-16 sm:h-20 w-auto max-w-[240px] object-contain"
               textClassName="font-display text-[19px] font-bold tracking-[0.14em] text-white"
             />
             <p className="text-[14px] text-white/75 leading-relaxed">
